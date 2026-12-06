@@ -1,0 +1,16 @@
+# PyCharm
+.idea/
+
+# Virtual environment
+.venv/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Personal data
+lastfm.json
+library.txt
+playback_statistics.xml
+playback_statistics_backup.xml
+playback_statistics_import.xml
