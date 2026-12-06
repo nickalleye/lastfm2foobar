@@ -1,9 +1,11 @@
-## ⚠️Disclaimer⚠️
+## ⚠️DISCLAIMER - VIBECODE WARNING⚠️
 
-I have zero programming experience. This code is created by Microsoft Copilot with my prompts. I merely tested it and suggested improvements.
+I have zero programming experience. I only have basic system administration / helpdesk / tool support skills. This code was created by Microsoft Copilot with my prompts. I merely tested it and suggested improvements. 
 
 Therefore, it works for my use case, but no guarantees are provided.
 Always keep backups before importing generated XML files.
+
+Also, I am a total newbie when it comes to GitHub and this is my first repository.
 
 # Last.fm → foobar2000 Playback Statistics Import
 
