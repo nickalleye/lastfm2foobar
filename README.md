@@ -1,3 +1,10 @@
+## ⚠️Disclaimer⚠️
+
+I have zero programming experience. This code is created by Microsoft Copilot with my prompts. I merely tested it and suggested improvements.
+
+Therefore, it works for my use case, but no guarantees are provided.
+Always keep backups before importing generated XML files.
+
 # Last.fm → foobar2000 Playback Statistics Import
 
 Import your complete Last.fm listening history into foobar2000 Playback Statistics using XML export/import.
