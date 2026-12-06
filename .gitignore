@@ -1,5 +1,6 @@
 # PyCharm
 .idea/
+.gitignore/
 
 # Virtual environment
 .venv/
