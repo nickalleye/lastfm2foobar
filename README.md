@@ -370,7 +370,7 @@ playback_statistics_import.xml
 
 ---
 
-# Disclaimer
+# Additional disclaimer:
 
 This project is unofficial and is not affiliated with Last.fm or foobar2000.
 
