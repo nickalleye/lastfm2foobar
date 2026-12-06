@@ -41,38 +41,15 @@ based on your complete Last.fm listening history.
 
 - Python 3.10+
 - foobar2000
-- Playback Statistics component
-- Text Tools component
-
----
-
-# Project Structure
-
-```text
-lastfm2foobar\
-│
-├── l2f.py
-├── lastfm.json
-├── library.txt
-├── playback_statistics.xml
-├── playback_statistics_import.xml
-│
-└── .venv\
-```
-
-> Do not place any working files inside the `.venv` directory.
+- Access to (might be limited due to your location)
+- Playback Statistics component - https://www.foobar2000.org/components/view/foo_playcount
+- Text Tools component - https://www.foobar2000.org/components/view/foo_texttools
 
 ---
 
 # Step 1. Export Your Last.fm History
 
-Open:
-
-```text
-https://lastfm.ghan.nl/export/
-```
-
-Export your complete listening history as JSON.
+Open https://lastfm.ghan.nl/export/ and export your complete listening history as JSON. Could take a while and multiple attempts.
 
 Save the file as:
 
@@ -86,31 +63,17 @@ lastfm.json
 
 Create a playlist containing your entire library.
 
-For example:
-
-```text
-Media Library
-→ Album List
-→ Root
-→ Send to New Playlist
-```
-
-Select all tracks:
-
-```text
-Ctrl+A
-```
-
 Then:
 
 ```text
-Right Click
+Ctrl + A
+→ Right Click
 → Utilities
 → Text Tools
 → Advanced
 ```
 
-Use the following formatting string:
+Use the following formatting string (in a Track Pattern field):
 
 ```text
 %path%|%artist%|%album%|%title%
@@ -122,14 +85,6 @@ Save the output as:
 library.txt
 ```
 
-Example:
-
-```text
-M:\main\ELE\_Breakbeat\Prodigy, The\1992 - Experience\07.Out of Space.mp3|The Prodigy|Experience|Out of Space
-
-M:\main\ELE\_Breakbeat\Prodigy, The\1992 - Experience\08.Everybody in the Place (155 and Rising).mp3|The Prodigy|Experience|Everybody in the Place (155 and Rising)
-```
-
 ---
 
 # Step 3. Export Playback Statistics
@@ -137,7 +92,8 @@ M:\main\ELE\_Breakbeat\Prodigy, The\1992 - Experience\08.Everybody in the Place 
 In foobar2000:
 
 ```text
-Playback Statistics
+Library
+→ Playback Statistics
 → Export Statistics
 ```
 
@@ -147,7 +103,7 @@ Save the file as:
 playback_statistics.xml
 ```
 
-Creating a backup copy is strongly recommended:
+Create a backup copy:
 
 ```text
 playback_statistics_backup.xml
@@ -176,25 +132,6 @@ Run:
 python l2f.py
 ```
 
-or launch it from PyCharm.
-
-Example output:
-
-```text
-Loading Last.fm JSON...
-Total scrobbles: 236357
-
-Unique tracks: 47772
-
-Loading library...
-
-Reading XML...
-
-Updated: 7774
-
-Created: playback_statistics_import.xml
-```
-
 ---
 
 # Step 6. Verify the Output
@@ -205,28 +142,6 @@ The script should generate:
 playback_statistics_import.xml
 ```
 
-Example entry:
-
-Before:
-
-```xml
-<Entry ID="..."
-       Count="0"
-       Added="...">
-```
-
-After:
-
-```xml
-<Entry ID="..."
-       Count="57"
-       FirstPlayed="132456789000000000"
-       FirstPlayedFriendly="2021-08-14 19:35:00"
-       LastPlayed="134216716130000000"
-       LastPlayedFriendly="2026-08-25 20:46:53"
-       Added="...">
-```
-
 ---
 
 # Step 7. Import Into foobar2000
@@ -234,7 +149,8 @@ After:
 In foobar2000:
 
 ```text
-Playback Statistics
+Library
+→ Playback Statistics
 → Import Statistics
 ```
 
@@ -246,104 +162,7 @@ playback_statistics_import.xml
 
 After the import completes, Playback Statistics will contain listening data reconstructed from your Last.fm history.
 
----
-
-# Troubleshooting
-
-## XML Error During Import
-
-Cause:
-
-The XML file was rewritten using `ElementTree`, which modified the original structure.
-
-Solution:
-
-Use the provided version of `l2f.py`, which patches the XML as plain text while preserving the original format.
-
----
-
-## Only a Small Number of Tracks Are Found
-
-If you see something like:
-
-```text
-Unique tracks: 81
-```
-
-while using a large export file,
-
-the script is probably processing only the first JSON block.
-
-A complete export should produce numbers similar to:
-
-```text
-Total scrobbles: 236357
-Unique tracks: 47772
-```
-
----
-
-## Fewer Matches Than Expected
-
-Common causes:
-
-- different Artist tags
-- different Album tags
-- remasters
-- alternate releases
-- title variations
-
-An 80-95% match rate is generally expected.
-
----
-
-# Real-World Example
-
-Source data:
-
-```text
-Last.fm export size:
-186 MB
-
-Total scrobbles:
-236357
-
-Unique tracks:
-47772
-
-Library size:
-9608 tracks
-```
-
-Results:
-
-```text
-Matched tracks:
-8561
-
-Updated XML entries:
-7774
-```
-
-The resulting XML imported successfully into foobar2000 and restored playback history from Last.fm.
-
----
-
-# Files Used
-
-Input:
-
-```text
-lastfm.json
-library.txt
-playback_statistics.xml
-```
-
-Output:
-
-```text
-playback_statistics_import.xml
-```
+Please note that this particular script doesn't work with ratings and "added time", so I suggest against checking these 2 marks while importing.
 
 ---
 
