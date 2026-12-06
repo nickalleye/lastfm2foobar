@@ -41,7 +41,7 @@ based on your complete Last.fm listening history.
 
 - Python 3.10+
 - foobar2000
-- Access to (might be limited due to your location)
+- Access to https://lastfm.ghan.nl/export/ (might be limited in some locations)
 - Playback Statistics component - https://www.foobar2000.org/components/view/foo_playcount
 - Text Tools component - https://www.foobar2000.org/components/view/foo_texttools
 
