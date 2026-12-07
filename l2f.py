@@ -5,6 +5,9 @@ Version: 1.0.1
 
 Changelog
 ---------
+1.0.2
+- Minor code refactoring
+
 1.0.1
 - Fixed XML path matching.
 - XML entities (&amp;, &apos;, etc.) are now decoded before
@@ -17,11 +20,9 @@ Changelog
 - Last.fm JSON -> Playback Statistics XML conversion.
 - Import of play counts, first played and last played dates.
 """
-import html
 import json
 import re
 import unicodedata
-from pydoc import html
 from html import unescape
 from collections import defaultdict
 from datetime import datetime, UTC
@@ -78,13 +79,16 @@ def normalize(text):
     return text
 
 
-def make_key(artist, album, title):
+def make_key(
+    artist_name,
+    album_name,
+    track_title
+):
     return "|".join([
-        normalize(artist),
-        normalize(album),
-        normalize(title)
+        normalize(artist_name),
+        normalize(album_name),
+        normalize(track_title)
     ])
-
 
 def unix_to_filetime(unix_ts):
     return str((int(unix_ts) + 11644473600) * 10000000)
@@ -146,8 +150,12 @@ for track in all_tracks:
         else:
             stats[key]["last"] = max(stats[key]["last"], uts)
 
-    except Exception:
-        pass
+    except (
+            KeyError,
+            TypeError,
+            ValueError,
+    ):
+        continue
 
 print("Unique tracks:", len(stats))
 
@@ -192,9 +200,6 @@ matches = re.findall(
 print("XML entries found:", len(matches))
 
 updated = 0
-
-updated = 0
-
 
 def patch_entry(match):
 
