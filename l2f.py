@@ -1,7 +1,30 @@
+"""
+Last.fm -> foobar2000 Playback Statistics Import
+
+Version: 1.0.1
+
+Changelog
+---------
+1.0.1
+- Fixed XML path matching.
+- XML entities (&amp;, &apos;, etc.) are now decoded before
+  comparing paths.
+- Improved matching rate significantly for libraries
+  containing special characters.
+
+1.0.0
+- Initial release.
+- Last.fm JSON -> Playback Statistics XML conversion.
+- Import of play counts, first played and last played dates.
+"""
+import html
 import json
 import re
+import unicodedata
+from pydoc import html
+from html import unescape
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, UTC
 
 LASTFM_JSON = "lastfm.json"
 LIBRARY_TXT = "library.txt"
@@ -10,14 +33,47 @@ OUTPUT_XML = "playback_statistics_import.xml"
 
 
 def normalize(text):
+
     if not text:
         return ""
 
-    text = str(text).lower()
-    text = text.replace("&", "and")
+    text = unicodedata.normalize("NFKD", str(text))
 
-    text = re.sub(r"[\\/,\.\-\_\(\)\[\]\{\}:;!?\']", "", text)
-    text = "".join(text.split())
+    text = text.lower()
+
+    # apostrophe variants
+    text = (
+        text
+        .replace("'", "")
+        .replace("’", "")
+        .replace("‘", "")
+        .replace("`", "")
+        .replace("´", "")
+    )
+
+    # quote variants
+    text = (
+        text
+        .replace('"', "")
+        .replace("“", "")
+        .replace("”", "")
+    )
+
+    # normalize ampersands
+    text = text.replace("&", " and ")
+
+    # normalize separators
+    text = (
+        text
+        .replace("/", " ")
+        .replace("\\", " ")
+        .replace("-", " ")
+        .replace("_", " ")
+        .replace(":", " ")
+    )
+
+    # keep only letters and digits
+    text = re.sub(r"[^a-z0-9а-яё]", "", text)
 
     return text
 
@@ -35,8 +91,9 @@ def unix_to_filetime(unix_ts):
 
 
 def unix_to_friendly(unix_ts):
-    return datetime.utcfromtimestamp(
-        int(unix_ts)
+    return datetime.fromtimestamp(
+        int(unix_ts),
+        UTC
     ).strftime("%Y-%m-%d %H:%M:%S")
 
 
@@ -97,6 +154,7 @@ print("Unique tracks:", len(stats))
 print("Loading library...")
 
 library = {}
+unmatched_library_tracks = []
 
 with open(LIBRARY_TXT, "r", encoding="utf-8", errors="ignore") as f:
 
@@ -111,12 +169,29 @@ with open(LIBRARY_TXT, "r", encoding="utf-8", errors="ignore") as f:
 
         key = make_key(artist, album, title)
 
-        library[path] = stats.get(key)
+        track_stats = stats.get(key)
+
+        library[path] = track_stats
+
+        if track_stats is None:
+            unmatched_library_tracks.append(
+                f"{artist} | {album} | {title}"
+            )
 
 print("Reading XML...")
 
 with open(PLAYBACK_XML, "r", encoding="utf-8", errors="ignore") as f:
     xml = f.read()
+
+matches = re.findall(
+    r'<Entry\s+(.*?)>\s*<Item Path="([^"]+)"></Item>',
+    xml,
+    flags=re.DOTALL
+)
+
+print("XML entries found:", len(matches))
+
+updated = 0
 
 updated = 0
 
@@ -128,8 +203,13 @@ def patch_entry(match):
     full = match.group(0)
     entry_attrs = match.group(1)
     path = match.group(2)
+    path = unescape(path)
 
     if path not in library:
+
+        if updated < 20:
+            print("MISS XML PATH:", path)
+
         return full
 
     info = library[path]
@@ -208,5 +288,11 @@ xml = re.sub(
 with open(OUTPUT_XML, "w", encoding="utf-8", newline="") as f:
     f.write(xml)
 
+with open("unmatched.txt", "w", encoding="utf-8") as f:
+    for item in unmatched_library_tracks:
+        f.write(item + "\n")
+
 print("Updated:", updated)
+print("Unmatched:", len(unmatched_library_tracks))
 print("Created:", OUTPUT_XML)
+print("Created: unmatched.txt")

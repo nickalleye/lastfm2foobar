@@ -10,8 +10,10 @@ __pycache__/
 
 # Personal data
 lastfm.json
+lastfm_old.jsonm
 library.txt
 playback_statistics.xml
 playback_statistics_backup.xml
 playback_statistics_import.xml
+unmatched.txt
 
