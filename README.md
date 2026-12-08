@@ -7,9 +7,9 @@ Always keep backups before importing generated XML files.
 
 Also, I am a total newbie when it comes to GitHub and this is my first repository.
 
-# Last.fm → foobar2000 Playback Statistics Import
+# Last.fm → foobar2000 Scrobbling Statistics Import
 
-Import your complete Last.fm listening history into foobar2000 Playback Statistics using XML export/import.
+Import your complete Last.fm scrobbling history into foobar2000 Playback Statistics using XML export/import.
 
 ---
 
