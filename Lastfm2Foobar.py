@@ -1,72 +1,39 @@
 import sys
 import os
-import subprocess
 import tkinter as tk
+from contextlib import redirect_stdout
+from io import StringIO
+
+from converter import convert as run_conversion
 
 
 def convert():
-
     output_box.delete("1.0", tk.END)
-
     output_box.insert(
         tk.END,
         "Starting conversion...\n\n"
     )
-
     root.update()
 
     try:
-
         if getattr(sys, "frozen", False):
             base_path = os.path.dirname(sys.executable)
         else:
             base_path = os.path.dirname(os.path.abspath(__file__))
 
-        converter = os.path.join(
-            base_path,
-            "converter.exe"
-        )
+        captured_output = StringIO()
+        with redirect_stdout(captured_output):
+            run_conversion(base_path)
 
-        result = subprocess.run(
-            [converter],
-            capture_output=True,
-            text=True,
-            encoding="utf-8"
-        )
-
-        if result.stdout:
-            output_box.insert(
-                tk.END,
-                result.stdout
-            )
-
-        if result.stderr:
-            output_box.insert(
-                tk.END,
-                "\n\nERROR:\n"
-            )
-
-            output_box.insert(
-                tk.END,
-                result.stderr
-            )
-
-        if result.returncode == 0:
-            output_box.insert(
-                tk.END,
-                "\n\n✅ Conversion completed successfully."
-            )
-        else:
-            output_box.insert(
-                tk.END,
-                f"\n\n❌ Conversion failed. Exit code: {result.returncode}"
-            )
-
-    except Exception as e:
-
+        output_box.insert(tk.END, captured_output.getvalue())
         output_box.insert(
             tk.END,
-            f"\n\n❌ Failed to start converter:\n{e}"
+            "\n\n✅ Conversion completed successfully."
+        )
+    except Exception as e:
+        output_box.insert(
+            tk.END,
+            f"\n\n❌ Conversion failed:\n{e}"
         )
 
 

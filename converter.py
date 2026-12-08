@@ -26,6 +26,7 @@ import unicodedata
 from html import unescape
 from collections import defaultdict
 from datetime import datetime, UTC
+from pathlib import Path
 
 LASTFM_JSON = "lastfm.json"
 LIBRARY_TXT = "library.txt"
@@ -101,234 +102,212 @@ def unix_to_friendly(unix_ts):
     ).strftime("%Y-%m-%d %H:%M:%S")
 
 
-print("Loading Last.fm JSON...")
+def convert(base_dir=None):
+    base_dir = Path(base_dir) if base_dir is not None else Path.cwd()
 
-with open(LASTFM_JSON, "r", encoding="utf-8") as f:
-    data = json.load(f)
+    lastfm_path = base_dir / LASTFM_JSON
+    library_path = base_dir / LIBRARY_TXT
+    playback_path = base_dir / PLAYBACK_XML
+    output_path = base_dir / OUTPUT_XML
+    unmatched_path = base_dir / "unmatched.txt"
 
-all_tracks = []
+    print("Loading Last.fm JSON...")
 
-for obj in data:
-    if isinstance(obj, dict) and "track" in obj:
-        all_tracks.extend(obj["track"])
+    with lastfm_path.open("r", encoding="utf-8") as f:
+        data = json.load(f)
 
-print("Total scrobbles:", len(all_tracks))
+    all_tracks = []
 
-stats = defaultdict(lambda: {
-    "count": 0,
-    "first": None,
-    "last": None,
-})
+    for obj in data:
+        if isinstance(obj, dict) and "track" in obj:
+            all_tracks.extend(obj["track"])
 
-processed_scrobbles = 0
+    print("Total scrobbles:", len(all_tracks))
 
-processed_scrobbles = 0
+    stats = defaultdict(lambda: {
+        "count": 0,
+        "first": None,
+        "last": None,
+    })
 
-for track in all_tracks:
+    processed_scrobbles = 0
 
-    try:
+    for track in all_tracks:
+        try:
+            if track.get("@attr", {}).get("nowplaying") == "true":
+                continue
 
-        if track.get("@attr", {}).get("nowplaying") == "true":
+            if "date" not in track:
+                continue
+
+            artist = track.get("artist", {}).get("#text", "")
+            album = track.get("album", {}).get("#text", "")
+            title = track.get("name", "")
+
+            processed_scrobbles += 1
+
+            if processed_scrobbles % 1000 == 0:
+                percent = round(
+                    processed_scrobbles / len(all_tracks) * 100,
+                    1
+                )
+
+                print(
+                    f"[{percent}%] "
+                    f"{processed_scrobbles:,} / {len(all_tracks):,} "
+                    f"- {artist} - {title}"
+                )
+
+            uts = int(track["date"]["uts"])
+            key = make_key(artist, album, title)
+            stats[key]["count"] += 1
+
+            if stats[key]["first"] is None:
+                stats[key]["first"] = uts
+            else:
+                stats[key]["first"] = min(stats[key]["first"], uts)
+
+            if stats[key]["last"] is None:
+                stats[key]["last"] = uts
+            else:
+                stats[key]["last"] = max(stats[key]["last"], uts)
+
+        except (KeyError, TypeError, ValueError):
             continue
 
-        if "date" not in track:
-            continue
+    print(
+        f"[100.0%] "
+        f"{len(all_tracks):,} / {len(all_tracks):,} "
+        "- Finished processing Last.fm history"
+    )
+    print("Unique tracks:", len(stats))
+    print("Loading library...")
 
-        artist = track.get("artist", {}).get("#text", "")
-        album = track.get("album", {}).get("#text", "")
-        title = track.get("name", "")
+    library = {}
+    unmatched_library_tracks = []
 
-        processed_scrobbles += 1
+    with library_path.open("r", encoding="utf-8", errors="ignore") as f:
+        for line in f:
+            parts = line.rstrip().split("|")
 
-        if processed_scrobbles % 1000 == 0:
+            if len(parts) != 4:
+                continue
 
-            percent = round(
-                processed_scrobbles / len(all_tracks) * 100,
-                1
-            )
+            path, artist, album, title = parts
+            key = make_key(artist, album, title)
+            track_stats = stats.get(key)
+            library[path] = track_stats
 
-            print(
-                f"[{percent}%] "
-                f"{processed_scrobbles:,} / {len(all_tracks):,} "
-                f"- {artist} - {title}"
-            )
+            if track_stats is None:
+                unmatched_library_tracks.append(
+                    f"{artist} | {album} | {title}"
+                )
 
-        uts = int(track["date"]["uts"])
+    print("Reading XML...")
 
-        key = make_key(artist, album, title)
+    with playback_path.open("r", encoding="utf-8", errors="ignore") as f:
+        xml = f.read()
 
-        stats[key]["count"] += 1
-
-        if stats[key]["first"] is None:
-            stats[key]["first"] = uts
-        else:
-            stats[key]["first"] = min(
-                stats[key]["first"],
-                uts
-            )
-
-        if stats[key]["last"] is None:
-            stats[key]["last"] = uts
-        else:
-            stats[key]["last"] = max(
-                stats[key]["last"],
-                uts
-            )
-
-    except (
-        KeyError,
-        TypeError,
-        ValueError,
-    ):
-        continue
-
-print(
-    f"[100.0%] "
-    f"{len(all_tracks):,} / {len(all_tracks):,} "
-    f"- Finished processing Last.fm history"
-)
-
-print("Unique tracks:", len(stats))
-
-print("Loading library...")
-
-library = {}
-unmatched_library_tracks = []
-
-with open(LIBRARY_TXT, "r", encoding="utf-8", errors="ignore") as f:
-
-    for line in f:
-
-        parts = line.rstrip().split("|")
-
-        if len(parts) != 4:
-            continue
-
-        path, artist, album, title = parts
-
-        key = make_key(artist, album, title)
-
-        track_stats = stats.get(key)
-
-        library[path] = track_stats
-
-        if track_stats is None:
-            unmatched_library_tracks.append(
-                f"{artist} | {album} | {title}"
-            )
-
-print("Reading XML...")
-
-with open(PLAYBACK_XML, "r", encoding="utf-8", errors="ignore") as f:
-    xml = f.read()
-
-matches = re.findall(
-    r'<Entry\s+(.*?)>\s*<Item Path="([^"]+)"></Item>',
-    xml,
-    flags=re.DOTALL
-)
-
-print("XML entries found:", len(matches))
-
-updated = 0
-
-def patch_entry(match):
-
-    global updated
-
-    full = match.group(0)
-    entry_attrs = match.group(1)
-    path = match.group(2)
-    path = unescape(path)
-
-    if path not in library:
-
-        if updated < 20:
-            print("MISS XML PATH:", path)
-
-        return full
-
-    info = library[path]
-
-    if not info:
-        return full
-
-    count = str(info["count"])
-
-    first_ft = unix_to_filetime(info["first"])
-    last_ft = unix_to_filetime(info["last"])
-
-    first_friendly = unix_to_friendly(info["first"])
-    last_friendly = unix_to_friendly(info["last"])
-
-    entry_attrs = re.sub(
-        r'Count="[^"]*"',
-        f'Count="{count}"',
-        entry_attrs
+    matches = re.findall(
+        r'<Entry\s+(.*?)>\s*<Item Path="([^"]+)"></Item>',
+        xml,
+        flags=re.DOTALL
     )
 
-    if "FirstPlayed=" in entry_attrs:
+    print("XML entries found:", len(matches))
+    updated = 0
+
+    def patch_entry(match):
+        nonlocal updated
+
+        full = match.group(0)
+        entry_attrs = match.group(1)
+        path = unescape(match.group(2))
+
+        if path not in library:
+            if updated < 20:
+                print("MISS XML PATH:", path)
+            return full
+
+        info = library[path]
+
+        if not info:
+            return full
+
+        count = str(info["count"])
+        first_ft = unix_to_filetime(info["first"])
+        last_ft = unix_to_filetime(info["last"])
+        first_friendly = unix_to_friendly(info["first"])
+        last_friendly = unix_to_friendly(info["last"])
 
         entry_attrs = re.sub(
-            r'FirstPlayed="[^"]*"',
-            f'FirstPlayed="{first_ft}"',
+            r'Count="[^"]*"',
+            f'Count="{count}"',
             entry_attrs
         )
 
-        entry_attrs = re.sub(
-            r'FirstPlayedFriendly="[^"]*"',
-            f'FirstPlayedFriendly="{first_friendly}"',
-            entry_attrs
-        )
+        if "FirstPlayed=" in entry_attrs:
+            entry_attrs = re.sub(
+                r'FirstPlayed="[^"]*"',
+                f'FirstPlayed="{first_ft}"',
+                entry_attrs
+            )
+            entry_attrs = re.sub(
+                r'FirstPlayedFriendly="[^"]*"',
+                f'FirstPlayedFriendly="{first_friendly}"',
+                entry_attrs
+            )
+        else:
+            entry_attrs += (
+                f' FirstPlayed="{first_ft}"'
+                f' FirstPlayedFriendly="{first_friendly}"'
+            )
 
-    else:
+        if "LastPlayed=" in entry_attrs:
+            entry_attrs = re.sub(
+                r'LastPlayed="[^"]*"',
+                f'LastPlayed="{last_ft}"',
+                entry_attrs
+            )
+            entry_attrs = re.sub(
+                r'LastPlayedFriendly="[^"]*"',
+                f'LastPlayedFriendly="{last_friendly}"',
+                entry_attrs
+            )
+        else:
+            entry_attrs += (
+                f' LastPlayed="{last_ft}"'
+                f' LastPlayedFriendly="{last_friendly}"'
+            )
 
-        entry_attrs += (
-            f' FirstPlayed="{first_ft}"'
-            f' FirstPlayedFriendly="{first_friendly}"'
-        )
+        updated += 1
+        return f'<Entry {entry_attrs}><Item Path="{match.group(2)}"></Item>'
 
-    if "LastPlayed=" in entry_attrs:
+    xml = re.sub(
+        r'<Entry\s+(.*?)>\s*<Item Path="([^"]+)"></Item>',
+        patch_entry,
+        xml,
+        flags=re.DOTALL
+    )
 
-        entry_attrs = re.sub(
-            r'LastPlayed="[^"]*"',
-            f'LastPlayed="{last_ft}"',
-            entry_attrs
-        )
+    with output_path.open("w", encoding="utf-8", newline="") as f:
+        f.write(xml)
 
-        entry_attrs = re.sub(
-            r'LastPlayedFriendly="[^"]*"',
-            f'LastPlayedFriendly="{last_friendly}"',
-            entry_attrs
-        )
+    with unmatched_path.open("w", encoding="utf-8") as f:
+        for item in unmatched_library_tracks:
+            f.write(item + "\n")
 
-    else:
+    print("Updated:", updated)
+    print("No scrobbles found:", len(unmatched_library_tracks))
+    print("Created:", OUTPUT_XML)
+    print("Created: unmatched.txt")
 
-        entry_attrs += (
-            f' LastPlayed="{last_ft}"'
-            f' LastPlayedFriendly="{last_friendly}"'
-        )
-
-    updated += 1
-
-    return f'<Entry {entry_attrs}><Item Path="{path}"></Item>'
+    return {
+        "updated": updated,
+        "unmatched": len(unmatched_library_tracks),
+        "output": str(output_path),
+    }
 
 
-xml = re.sub(
-    r'<Entry\s+(.*?)>\s*<Item Path="([^"]+)"></Item>',
-    patch_entry,
-    xml,
-    flags=re.DOTALL
-)
-
-with open(OUTPUT_XML, "w", encoding="utf-8", newline="") as f:
-    f.write(xml)
-
-with open("unmatched.txt", "w", encoding="utf-8") as f:
-    for item in unmatched_library_tracks:
-        f.write(item + "\n")
-
-print("Updated:", updated)
-print("No scrobbles found:", len(unmatched_library_tracks))
-print("Created:", OUTPUT_XML)
-print("Created: unmatched.txt")
+if __name__ == "__main__":
+    convert()

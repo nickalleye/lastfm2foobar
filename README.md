@@ -150,7 +150,7 @@ Please note that this particular script doesn't work with ratings and "added tim
 
 3. Export playback_statistics.xml
 
-4. Place all files next to l2f.py
+4. Place all files next to Lastfm2Foobar.exe
 
 5. Run:
    Lastfm2Foobar.exe
