@@ -129,7 +129,7 @@ playback_statistics.xml
 Run:
 
 ```bash
-python l2f.py
+python Converter.py
 ```
 
 ---
