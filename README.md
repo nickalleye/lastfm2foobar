@@ -7,9 +7,9 @@ Always keep backups before importing generated XML files.
 
 Also, I am a total newbie when it comes to GitHub and this is my first repository.
 
-# Last.fm → foobar2000 Scrobbling Statistics Import
+# Lastfm2foobar: import your scrobbles history to foobar2000 'Play Count' column
 
-Import your complete Last.fm scrobbling history into foobar2000 Playback Statistics using XML export/import. The scrobbles will be displayed in the "Play Count" column.
+Import your complete Last.fm scrobbling history (json file aquired with the help of ghan64's Exporter tool) into foobar2000 Playback Statistics using XML export/import. The scrobbles will be displayed in the "Play Count" column.
 
 ---
 
