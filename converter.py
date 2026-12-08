@@ -102,7 +102,13 @@ def unix_to_friendly(unix_ts):
     ).strftime("%Y-%m-%d %H:%M:%S")
 
 
-def convert(base_dir=None):
+def convert(base_dir=None, progress_callback=None):
+    def log(*values):
+        if progress_callback is None:
+            print(*values)
+        else:
+            progress_callback(" ".join(str(value) for value in values))
+
     base_dir = Path(base_dir) if base_dir is not None else Path.cwd()
 
     lastfm_path = base_dir / LASTFM_JSON
@@ -111,7 +117,7 @@ def convert(base_dir=None):
     output_path = base_dir / OUTPUT_XML
     unmatched_path = base_dir / "unmatched.txt"
 
-    print("Loading Last.fm JSON...")
+    log("Loading Last.fm JSON...")
 
     with lastfm_path.open("r", encoding="utf-8") as f:
         data = json.load(f)
@@ -122,7 +128,7 @@ def convert(base_dir=None):
         if isinstance(obj, dict) and "track" in obj:
             all_tracks.extend(obj["track"])
 
-    print("Total scrobbles:", len(all_tracks))
+    log("Total scrobbles:", len(all_tracks))
 
     stats = defaultdict(lambda: {
         "count": 0,
@@ -152,7 +158,7 @@ def convert(base_dir=None):
                     1
                 )
 
-                print(
+                log(
                     f"[{percent}%] "
                     f"{processed_scrobbles:,} / {len(all_tracks):,} "
                     f"- {artist} - {title}"
@@ -175,13 +181,13 @@ def convert(base_dir=None):
         except (KeyError, TypeError, ValueError):
             continue
 
-    print(
+    log(
         f"[100.0%] "
         f"{len(all_tracks):,} / {len(all_tracks):,} "
         "- Finished processing Last.fm history"
     )
-    print("Unique tracks:", len(stats))
-    print("Loading library...")
+    log("Unique tracks:", len(stats))
+    log("Loading library...")
 
     library = {}
     unmatched_library_tracks = []
@@ -203,7 +209,7 @@ def convert(base_dir=None):
                     f"{artist} | {album} | {title}"
                 )
 
-    print("Reading XML...")
+    log("Reading XML...")
 
     with playback_path.open("r", encoding="utf-8", errors="ignore") as f:
         xml = f.read()
@@ -214,7 +220,7 @@ def convert(base_dir=None):
         flags=re.DOTALL
     )
 
-    print("XML entries found:", len(matches))
+    log("XML entries found:", len(matches))
     updated = 0
 
     def patch_entry(match):
@@ -226,7 +232,7 @@ def convert(base_dir=None):
 
         if path not in library:
             if updated < 20:
-                print("MISS XML PATH:", path)
+                log("MISS XML PATH:", path)
             return full
 
         info = library[path]
@@ -297,10 +303,10 @@ def convert(base_dir=None):
         for item in unmatched_library_tracks:
             f.write(item + "\n")
 
-    print("Updated:", updated)
-    print("No scrobbles found:", len(unmatched_library_tracks))
-    print("Created:", OUTPUT_XML)
-    print("Created: unmatched.txt")
+    log("Updated:", updated)
+    log("No scrobbles found:", len(unmatched_library_tracks))
+    log("Created:", OUTPUT_XML)
+    log("Created: unmatched.txt")
 
     return {
         "updated": updated,
