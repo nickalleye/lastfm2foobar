@@ -1,15 +1,10 @@
 ## ⚠️DISCLAIMER - VIBECODE WARNING⚠️
 
-I have zero programming experience. I only have basic system administration / helpdesk / tool support skills. This code was created by Microsoft Copilot with my prompts. I merely tested it and suggested improvements. 
-
-Therefore, it works for my use case, but no guarantees are provided.
-Always keep backups before importing generated XML files.
-
-Also, I am a total newbie when it comes to GitHub and this is my first repository.
+I have zero programming experience. I only have basic system administration / helpdesk / tool support skills. This code was created by Microsoft Copilot with my prompts. I merely tested it and suggested improvements. Therefore, it works for my use case, but no guarantees are provided. Always keep backups before importing generated XML files.
 
 # Lastfm2foobar: import your scrobbles history to foobar2000 'Play Count' column
 
-Import your complete Last.fm scrobbling history (json file aquired with the help of ghan64's Exporter tool) into foobar2000 Playback Statistics using XML export/import. The scrobbles will be displayed in the "Play Count" column.
+Import your complete Last.fm scrobbling history (JSON file acquired with the help of ghan64's Exporter tool) into foobar2000 Playback Statistics using XML export/import. The scrobbles will be displayed in the "Play Count" column.
 
 ---
 
@@ -111,7 +106,7 @@ playback_statistics_backup.xml
 
 ---
 
-# Step 4. Prepare the Files
+# Step 4. Prepare the Files and run Lastfm2Foobar.exe
 
 Make sure the following files are located in the same directory as Lastfm2Foobar.exe:
 
@@ -123,17 +118,7 @@ playback_statistics.xml
 
 ---
 
-# Step 5. Run the Converter
-
-Run:
-
-```bash
-Lastfm2Foobar.exe
-```
-
----
-
-# Step 6. Import Into foobar2000
+# Step 5.  Import Into foobar2000
 
 In foobar2000:
 
