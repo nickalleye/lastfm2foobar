@@ -9,7 +9,7 @@ Also, I am a total newbie when it comes to GitHub and this is my first repositor
 
 # Last.fm → foobar2000 Scrobbling Statistics Import
 
-Import your complete Last.fm scrobbling history into foobar2000 Playback Statistics using XML export/import.
+Import your complete Last.fm scrobbling history into foobar2000 Playback Statistics using XML export/import. The scrobbles will be displayed in the "Play Count" column.
 
 ---
 
@@ -159,7 +159,7 @@ Select:
 playback_statistics_import.xml
 ```
 
-After the import completes, Playback Statistics will contain listening data reconstructed from your Last.fm history.
+After the import completes, Playback Statistics will contain listening data reconstructed from your Last.fm history. The scrobbles should be displayed in the "Play Count" column.
 
 Please note that this particular script doesn't work with ratings and "added time", so I suggest against checking these 2 marks while importing.
 
