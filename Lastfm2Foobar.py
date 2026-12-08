@@ -1,73 +1,69 @@
 import sys
 import os
-import subprocess
 import tkinter as tk
+from queue import Empty, Queue
+from threading import Thread
+
+from converter import convert as run_conversion
 
 
 def convert():
-
     output_box.delete("1.0", tk.END)
+    output_box.insert(tk.END, "Starting conversion...\n\n")
+    convert_button.config(state=tk.DISABLED)
 
-    output_box.insert(
-        tk.END,
-        "Starting conversion...\n\n"
-    )
+    if getattr(sys, "frozen", False):
+        base_path = os.path.dirname(sys.executable)
+    else:
+        base_path = os.path.dirname(os.path.abspath(__file__))
 
-    root.update()
+    messages = Queue()
 
-    try:
+    def report(message):
+        messages.put(("log", message))
 
-        if getattr(sys, "frozen", False):
-            base_path = os.path.dirname(sys.executable)
-        else:
-            base_path = os.path.dirname(os.path.abspath(__file__))
+    def run():
+        try:
+            run_conversion(base_path, progress_callback=report)
+        except Exception as e:
+            messages.put(("error", str(e)))
+        finally:
+            messages.put(("finished", None))
 
-        converter = os.path.join(
-            base_path,
-            "converter.exe"
-        )
+    worker = Thread(target=run)
+    worker.start()
+    failed = False
 
-        result = subprocess.run(
-            [converter],
-            capture_output=True,
-            text=True,
-            encoding="utf-8"
-        )
+    def update_output():
+        nonlocal failed
 
-        if result.stdout:
-            output_box.insert(
-                tk.END,
-                result.stdout
-            )
+        try:
+            while True:
+                message_type, message = messages.get_nowait()
 
-        if result.stderr:
-            output_box.insert(
-                tk.END,
-                "\n\nERROR:\n"
-            )
+                if message_type == "log":
+                    follow_output = output_box.yview()[1] >= 0.999
+                    output_box.insert(tk.END, message + "\n")
+                    if follow_output:
+                        output_box.see(tk.END)
+                elif message_type == "error":
+                    failed = True
+                    output_box.insert(tk.END, f"\n❌ Conversion failed:\n{message}")
+                elif message_type == "finished":
+                    if not failed:
+                        output_box.insert(
+                            tk.END,
+                            "\n✅ Conversion completed successfully."
+                        )
+                    convert_button.config(state=tk.NORMAL)
+                    output_box.see(tk.END)
+                    return
+        except Empty:
+            pass
 
-            output_box.insert(
-                tk.END,
-                result.stderr
-            )
+        root.after(100, update_output)
 
-        if result.returncode == 0:
-            output_box.insert(
-                tk.END,
-                "\n\n✅ Conversion completed successfully."
-            )
-        else:
-            output_box.insert(
-                tk.END,
-                f"\n\n❌ Conversion failed. Exit code: {result.returncode}"
-            )
-
-    except Exception as e:
-
-        output_box.insert(
-            tk.END,
-            f"\n\n❌ Failed to start converter:\n{e}"
-        )
+    root.after(100, update_output)
 
 
 root = tk.Tk()
@@ -111,13 +107,24 @@ convert_button = tk.Button(
 
 convert_button.pack(pady=15)
 
-output_box = tk.Text(
-    frame,
-    width=100,
-    height=18
+output_frame = tk.Frame(frame)
+output_frame.pack(fill="both", expand=True)
+
+output_scrollbar = tk.Scrollbar(
+    output_frame,
+    orient="vertical"
 )
 
-output_box.pack(fill="both", expand=True)
+output_box = tk.Text(
+    output_frame,
+    width=100,
+    height=18,
+    yscrollcommand=output_scrollbar.set
+)
+
+output_scrollbar.config(command=output_box.yview)
+output_scrollbar.pack(side="right", fill="y")
+output_box.pack(side="left", fill="both", expand=True)
 
 output_box.insert(
     tk.END,
