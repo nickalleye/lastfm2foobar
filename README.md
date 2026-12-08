@@ -133,17 +133,7 @@ Lastfm2Foobar.exe
 
 ---
 
-# Step 6. Verify the Output
-
-The app should generate:
-
-```text
-playback_statistics_import.xml
-```
-
----
-
-# Step 7. Import Into foobar2000
+# Step 6. Import Into foobar2000
 
 In foobar2000:
 
