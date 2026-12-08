@@ -43,6 +43,7 @@ based on your complete Last.fm listening history.
 - foobar2000
 - Access to https://lastfm.ghan.nl/export/ (might be limited in some locations)
 - Playback Statistics component - https://www.foobar2000.org/components/view/foo_playcount
+- Play Count column enabled in foobar2000 playlist window
 - Text Tools component - https://www.foobar2000.org/components/view/foo_texttools
 
 ---
@@ -159,7 +160,7 @@ Select:
 playback_statistics_import.xml
 ```
 
-After the import completes, Playback Statistics will contain listening data reconstructed from your Last.fm history. The scrobbles should be displayed in the "Play Count" column.
+After the import completes, Playback Statistics will contain listening data reconstructed from your Last.fm history. The scrobbles should be displayed in the "Play Count" column. This column can be enabled by right-clicking any column header and checking it in the list.
 
 Please note that this particular script doesn't work with ratings and "added time", so I suggest against checking these 2 marks while importing.
 
