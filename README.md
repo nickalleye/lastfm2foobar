@@ -13,6 +13,16 @@ Import your complete Last.fm scrobbling history (json file aquired with the help
 
 ---
 
+# Requirements
+
+- foobar2000
+- Access to https://lastfm.ghan.nl/export/ (might be limited in some locations)
+- Playback Statistics component - https://www.foobar2000.org/components/view/foo_playcount
+- Play Count column enabled in foobar2000 playlist window
+- Text Tools component - https://www.foobar2000.org/components/view/foo_texttools
+
+---
+
 ## What This Tool Does
 
 This workflow takes:
@@ -34,17 +44,6 @@ which can then be imported back into foobar2000 to restore:
 - Last Played
 
 based on your complete Last.fm listening history.
-
----
-
-# Requirements
-
-- Python 3.10+
-- foobar2000
-- Access to https://lastfm.ghan.nl/export/ (might be limited in some locations)
-- Playback Statistics component - https://www.foobar2000.org/components/view/foo_playcount
-- Play Count column enabled in foobar2000 playlist window
-- Text Tools component - https://www.foobar2000.org/components/view/foo_texttools
 
 ---
 
