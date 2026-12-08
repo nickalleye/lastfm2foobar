@@ -120,6 +120,10 @@ stats = defaultdict(lambda: {
     "last": None,
 })
 
+processed_scrobbles = 0
+
+processed_scrobbles = 0
+
 for track in all_tracks:
 
     try:
@@ -134,6 +138,21 @@ for track in all_tracks:
         album = track.get("album", {}).get("#text", "")
         title = track.get("name", "")
 
+        processed_scrobbles += 1
+
+        if processed_scrobbles % 1000 == 0:
+
+            percent = round(
+                processed_scrobbles / len(all_tracks) * 100,
+                1
+            )
+
+            print(
+                f"[{percent}%] "
+                f"{processed_scrobbles:,} / {len(all_tracks):,} "
+                f"- {artist} - {title}"
+            )
+
         uts = int(track["date"]["uts"])
 
         key = make_key(artist, album, title)
@@ -143,19 +162,31 @@ for track in all_tracks:
         if stats[key]["first"] is None:
             stats[key]["first"] = uts
         else:
-            stats[key]["first"] = min(stats[key]["first"], uts)
+            stats[key]["first"] = min(
+                stats[key]["first"],
+                uts
+            )
 
         if stats[key]["last"] is None:
             stats[key]["last"] = uts
         else:
-            stats[key]["last"] = max(stats[key]["last"], uts)
+            stats[key]["last"] = max(
+                stats[key]["last"],
+                uts
+            )
 
     except (
-            KeyError,
-            TypeError,
-            ValueError,
+        KeyError,
+        TypeError,
+        ValueError,
     ):
         continue
+
+print(
+    f"[100.0%] "
+    f"{len(all_tracks):,} / {len(all_tracks):,} "
+    f"- Finished processing Last.fm history"
+)
 
 print("Unique tracks:", len(stats))
 
@@ -298,6 +329,6 @@ with open("unmatched.txt", "w", encoding="utf-8") as f:
         f.write(item + "\n")
 
 print("Updated:", updated)
-print("Unmatched:", len(unmatched_library_tracks))
+print("No scrobbles found:", len(unmatched_library_tracks))
 print("Created:", OUTPUT_XML)
 print("Created: unmatched.txt")

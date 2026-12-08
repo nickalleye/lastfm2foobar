@@ -1,3 +1,4 @@
+import sys
 import os
 import subprocess
 import tkinter as tk
@@ -16,8 +17,13 @@ def convert():
 
     try:
 
+        if getattr(sys, "frozen", False):
+            base_path = os.path.dirname(sys.executable)
+        else:
+            base_path = os.path.dirname(os.path.abspath(__file__))
+
         converter = os.path.join(
-            os.path.dirname(__file__),
+            base_path,
             "converter.exe"
         )
 
