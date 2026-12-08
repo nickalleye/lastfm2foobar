@@ -113,10 +113,9 @@ playback_statistics_backup.xml
 
 # Step 4. Prepare the Files
 
-Make sure the following files are located in the same directory as the script:
+Make sure the following files are located in the same directory as Lastfm2Foobar.exe:
 
 ```text
-l2f.py
 lastfm.json
 library.txt
 playback_statistics.xml
@@ -129,14 +128,14 @@ playback_statistics.xml
 Run:
 
 ```bash
-python Converter.py
+Lastfm2Foobar.exe
 ```
 
 ---
 
 # Step 6. Verify the Output
 
-The script should generate:
+The app should generate:
 
 ```text
 playback_statistics_import.xml
@@ -179,7 +178,7 @@ Please note that this particular script doesn't work with ratings and "added tim
 4. Place all files next to l2f.py
 
 5. Run:
-   python l2f.py
+   Lastfm2Foobar.exe
 
 6. Import:
    playback_statistics_import.xml
