@@ -16,10 +16,10 @@ Import your complete Last.fm scrobbling history (json file aquired with the help
 # Requirements
 
 - foobar2000
-- Access to https://lastfm.ghan.nl/export/ (might be limited in some locations)
 - Playback Statistics component - https://www.foobar2000.org/components/view/foo_playcount
 - Play Count column enabled in foobar2000 playlist window
 - Text Tools component - https://www.foobar2000.org/components/view/foo_texttools
+- Access to https://lastfm.ghan.nl/export/ (cheers to https://www.last.fm/user/ghan64) 
 
 ---
 
