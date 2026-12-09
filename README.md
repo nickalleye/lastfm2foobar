@@ -108,7 +108,7 @@ playback_statistics_backup.xml
 
 # Step 4. Prepare the Files and run Lastfm2Foobar.exe
 
-Make sure the following files are located in the same directory as Lastfm2Foobar.exe:
+Download the archive from the releases page - https://github.com/nickalleye/lastfm2foobar/releases and extract Lastfm2Foobar.exe to the same folder as the following files. Launch the executable. 
 
 ```text
 lastfm.json
