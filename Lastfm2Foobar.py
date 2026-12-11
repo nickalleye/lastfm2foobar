@@ -137,18 +137,74 @@ def clean_json():
         return
 
     output_box.delete("1.0", tk.END)
-    try:
-        track_count = clean_lastfm_json(source_path, destination_path)
-    except (OSError, ValueError) as error:
-        output_box.insert(tk.END, f"❌ JSON cleaning failed:\n{error}")
-        return
+    output_box.insert(tk.END, "Starting JSON cleanup...\n\n")
+    convert_button.config(state=tk.DISABLED)
+    clean_button.config(state=tk.DISABLED)
+    ok_button.config(state=tk.DISABLED)
 
-    output_box.insert(
-        tk.END,
-        f"✅ Cleaned {track_count:,} tracks.\n"
-        f"Saved to: {os.path.normpath(destination_path)}\n\n"
-        "You can edit this file or select it as the Last.fm JSON input."
-    )
+    messages = Queue()
+
+    def report(message):
+        messages.put(("log", message))
+
+    def run():
+        try:
+            track_count = clean_lastfm_json(
+                source_path,
+                destination_path,
+                progress_callback=report
+            )
+            messages.put(("result", track_count))
+        except Exception as error:
+            messages.put(("error", str(error)))
+        finally:
+            messages.put(("finished", None))
+
+    worker = Thread(target=run)
+    worker.start()
+    failed = False
+    track_count = 0
+
+    def update_output():
+        nonlocal failed, track_count
+
+        try:
+            while True:
+                message_type, message = messages.get_nowait()
+
+                if message_type == "log":
+                    follow_output = output_box.yview()[1] >= 0.999
+                    output_box.insert(tk.END, message + "\n")
+                    if follow_output:
+                        output_box.see(tk.END)
+                elif message_type == "result":
+                    track_count = message
+                elif message_type == "error":
+                    failed = True
+                    output_box.insert(
+                        tk.END,
+                        f"\n❌ JSON cleanup failed:\n{message}"
+                    )
+                elif message_type == "finished":
+                    if not failed:
+                        output_box.insert(
+                            tk.END,
+                            f"\n✅ Cleaned {track_count:,} tracks.\n"
+                            f"Saved to: {os.path.normpath(destination_path)}\n\n"
+                            "You can edit this file or select it as the "
+                            "Last.fm JSON input."
+                        )
+                    convert_button.config(state=tk.NORMAL)
+                    clean_button.config(state=tk.NORMAL)
+                    ok_button.config(state=tk.NORMAL)
+                    output_box.see(tk.END)
+                    return
+        except Empty:
+            pass
+
+        root.after(100, update_output)
+
+    root.after(100, update_output)
 
 
 def add_pasted_scrobbles():
@@ -199,7 +255,7 @@ def add_pasted_scrobbles():
 root = tk.Tk()
 
 root.title("Last.fm → foobar2000")
-root.geometry("900x650")
+root.geometry("900x800")
 root.minsize(800, 550)
 
 frame = tk.Frame(root, padx=10, pady=10)
@@ -227,7 +283,7 @@ instructions = tk.Label(
     text=(
         "Choose the three input files with Browse, then click Convert. "
         "To create an editable Last.fm export, select its JSON and click "
-        "Clean JSON."
+        "JSON Cleanup."
     )
 )
 
@@ -289,7 +345,7 @@ buttons_frame.pack(pady=15)
 
 clean_button = tk.Button(
     buttons_frame,
-    text="Clean JSON",
+    text="JSON Cleanup",
     command=clean_json,
     height=2,
     width=20
