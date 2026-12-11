@@ -132,8 +132,6 @@ playback_statistics_import.xml
 
 After the import completes, Playback Statistics will contain listening data reconstructed from your Last.fm history. The scrobbles should be displayed in the "Play Count" column. This column can be enabled by right-clicking any column header and checking it in the list.
 
-Please note that this particular script doesn't work with ratings and "added time", so I suggest against checking these 2 marks while importing.
-
 ---
 
 # Quick Reference
