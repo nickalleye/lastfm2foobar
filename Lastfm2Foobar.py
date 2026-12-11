@@ -20,7 +20,12 @@ def browse_for_file(variable, title, filetypes):
         filetypes=filetypes
     )
     if path:
-        variable.set(path)
+        variable.set(os.path.normpath(path))
+
+
+def copy_selected_text(event):
+    event.widget.event_generate("<<Copy>>")
+    return "break"
 
 
 def convert():
@@ -141,10 +146,16 @@ file_types = {
 }
 
 app_directory = application_directory()
-lastfm_path = tk.StringVar(value=os.path.join(app_directory, "lastfm.json"))
-library_path = tk.StringVar(value=os.path.join(app_directory, "library.txt"))
+lastfm_path = tk.StringVar(
+    value=os.path.normpath(os.path.join(app_directory, "lastfm.json"))
+)
+library_path = tk.StringVar(
+    value=os.path.normpath(os.path.join(app_directory, "library.txt"))
+)
 playback_path = tk.StringVar(
-    value=os.path.join(app_directory, "playback_statistics.xml")
+    value=os.path.normpath(
+        os.path.join(app_directory, "playback_statistics.xml")
+    )
 )
 
 files_frame = tk.Frame(frame)
@@ -165,7 +176,9 @@ for row, (label, variable, title, types) in enumerate(file_rows):
     tk.Label(files_frame, text=label).grid(
         row=row, column=0, sticky="w", padx=(0, 8), pady=3
     )
-    tk.Entry(files_frame, textvariable=variable).grid(
+    path_entry = tk.Entry(files_frame, textvariable=variable)
+    path_entry.bind("<Control-c>", copy_selected_text)
+    path_entry.grid(
         row=row, column=1, sticky="ew", pady=3
     )
     tk.Button(
@@ -213,6 +226,7 @@ output_box = tk.Text(
     height=18,
     yscrollcommand=output_scrollbar.set
 )
+output_box.bind("<Control-c>", copy_selected_text)
 
 output_scrollbar.config(command=output_box.yview)
 output_scrollbar.pack(side="right", fill="y")
