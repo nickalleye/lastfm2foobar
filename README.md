@@ -49,6 +49,25 @@ Open https://lastfm.ghan.nl/export/ and export your complete listening history a
 Save the export anywhere. The application lets you select it, so it does not
 need to be renamed or placed next to the executable.
 
+If you want a smaller, editable export, select the JSON in Lastfm2Foobar and
+click **Clean JSON**. Choose a separate output file; the original is left
+unchanged. The cleaned file keeps artist, album, track name, and date fields
+used by the converter, and removes image links and other Last.fm metadata.
+You can edit it or add tracks in the same JSON format, then select that file
+for conversion.
+
+To append recent scrobbles copied from Last.fm, open **Add recent scrobbles**.
+Paste the Markdown table or plain-text list copied from Last.fm directly, or use rows as
+`track title | artist | optional album | played-at time` (tabs also work),
+or paste each scrobble as a block with the title, artist, optional album, and
+timestamp on separate lines. Absolute Last.fm/ISO dates
+and relative times such as `5 minutes ago` are supported; relative times are
+calculated from the current local time, and dates without a timezone are
+treated as local time. Click **Clean and add to JSON**, choose
+the cleaned JSON to use as a base, and the app creates a sibling file ending
+in `_custom.json`. The base file remains unchanged, and the new custom file is
+selected automatically in the **Convert** tab.
+
 ---
 
 # Step 2. Export Your foobar2000 Library

@@ -1,11 +1,16 @@
 import sys
 import os
+from pathlib import Path
 import tkinter as tk
-from tkinter import filedialog
+from tkinter import filedialog, messagebox, ttk
 from queue import Empty, Queue
 from threading import Thread
 
-from converter import convert as run_conversion
+from converter import (
+    append_custom_scrobbles,
+    clean_lastfm_json,
+    convert as run_conversion
+)
 
 
 def application_directory():
@@ -55,6 +60,7 @@ def convert():
 
     output_box.insert(tk.END, "Starting conversion...\n\n")
     convert_button.config(state=tk.DISABLED)
+    clean_button.config(state=tk.DISABLED)
     ok_button.config(state=tk.DISABLED)
 
     messages = Queue()
@@ -101,6 +107,7 @@ def convert():
                             "\n✅ Conversion completed successfully."
                         )
                     convert_button.config(state=tk.NORMAL)
+                    clean_button.config(state=tk.NORMAL)
                     ok_button.config(state=tk.NORMAL)
                     output_box.see(tk.END)
                     return
@@ -112,11 +119,88 @@ def convert():
     root.after(100, update_output)
 
 
+def clean_json():
+    source_path = lastfm_path.get().strip()
+    if not source_path or not os.path.isfile(source_path):
+        output_box.delete("1.0", tk.END)
+        output_box.insert(tk.END, "Select a valid Last.fm JSON file first.")
+        return
+
+    destination_path = filedialog.asksaveasfilename(
+        title="Save cleaned Last.fm JSON",
+        initialdir=os.path.dirname(source_path),
+        initialfile="lastfm_clean.json",
+        defaultextension=".json",
+        filetypes=file_types["lastfm"]
+    )
+    if not destination_path:
+        return
+
+    output_box.delete("1.0", tk.END)
+    try:
+        track_count = clean_lastfm_json(source_path, destination_path)
+    except (OSError, ValueError) as error:
+        output_box.insert(tk.END, f"❌ JSON cleaning failed:\n{error}")
+        return
+
+    output_box.insert(
+        tk.END,
+        f"✅ Cleaned {track_count:,} tracks.\n"
+        f"Saved to: {os.path.normpath(destination_path)}\n\n"
+        "You can edit this file or select it as the Last.fm JSON input."
+    )
+
+
+def add_pasted_scrobbles():
+    pasted_text = custom_input_box.get("1.0", "end-1c")
+    if not pasted_text.strip():
+        custom_status.config(text="Paste scrobbles into the text box first.")
+        return
+
+    source_path = filedialog.askopenfilename(
+        title="Choose cleaned Last.fm JSON",
+        initialdir=os.path.dirname(lastfm_path.get()),
+        filetypes=file_types["lastfm"]
+    )
+    if not source_path:
+        return
+
+    source_path = Path(source_path)
+    output_path = source_path.with_name(
+        f"{source_path.stem}_custom{source_path.suffix}"
+    )
+    if output_path.exists() and not messagebox.askyesno(
+        "Replace custom JSON?",
+        f"{output_path.name} already exists. Replace it?"
+    ):
+        return
+
+    try:
+        track_count = append_custom_scrobbles(
+            source_path,
+            output_path,
+            pasted_text
+        )
+    except (OSError, ValueError) as error:
+        custom_status.config(text=f"Could not add scrobbles:\n{error}")
+        return
+
+    normalized_output_path = os.path.normpath(str(output_path))
+    lastfm_path.set(normalized_output_path)
+    custom_status.config(
+        text=(
+            f"Added {track_count:,} scrobbles.\n"
+            f"Saved as: {normalized_output_path}\n"
+            "The custom JSON is now selected in the Convert tab."
+        )
+    )
+
+
 root = tk.Tk()
 
 root.title("Last.fm → foobar2000")
-root.geometry("800x500")
-root.resizable(False, False)
+root.geometry("900x650")
+root.minsize(800, 550)
 
 frame = tk.Frame(root, padx=10, pady=10)
 frame.pack(fill="both", expand=True)
@@ -129,11 +213,21 @@ title_label = tk.Label(
 
 title_label.pack(pady=(0, 15))
 
+notebook = ttk.Notebook(frame)
+notebook.pack(fill="both", expand=True)
+
+conversion_tab = tk.Frame(notebook, padx=10, pady=10)
+custom_tab = tk.Frame(notebook, padx=10, pady=10)
+notebook.add(conversion_tab, text="Convert")
+notebook.add(custom_tab, text="Add recent scrobbles")
+
 instructions = tk.Label(
-    frame,
+    conversion_tab,
     justify="left",
     text=(
-        "Choose the three input files with Browse, then click Convert."
+        "Choose the three input files with Browse, then click Convert. "
+        "To create an editable Last.fm export, select its JSON and click "
+        "Clean JSON."
     )
 )
 
@@ -158,7 +252,7 @@ playback_path = tk.StringVar(
     )
 )
 
-files_frame = tk.Frame(frame)
+files_frame = tk.Frame(conversion_tab)
 files_frame.pack(fill="x", pady=(12, 4))
 
 file_rows = (
@@ -190,8 +284,17 @@ for row, (label, variable, title, types) in enumerate(file_rows):
 
 files_frame.grid_columnconfigure(1, weight=1)
 
-buttons_frame = tk.Frame(frame)
+buttons_frame = tk.Frame(conversion_tab)
 buttons_frame.pack(pady=15)
+
+clean_button = tk.Button(
+    buttons_frame,
+    text="Clean JSON",
+    command=clean_json,
+    height=2,
+    width=20
+)
+clean_button.pack(side="left", padx=5)
 
 convert_button = tk.Button(
     buttons_frame,
@@ -212,7 +315,7 @@ ok_button = tk.Button(
 )
 ok_button.pack(side="left", padx=5)
 
-output_frame = tk.Frame(frame)
+output_frame = tk.Frame(conversion_tab)
 output_frame.pack(fill="both", expand=True)
 
 output_scrollbar = tk.Scrollbar(
@@ -236,5 +339,52 @@ output_box.insert(
     tk.END,
     "Ready.\n"
 )
+
+custom_instructions = tk.Label(
+    custom_tab,
+    justify="left",
+    anchor="w",
+    text=(
+        "Paste text copied from Last.fm, including a Markdown table or "
+        "plain-text list, or use either format below:\n"
+        "• One row: track title | artist | optional album | played-at time "
+        "(tab-separated rows work too).\n"
+        "• One block per scrobble: track title, artist, optional album, then "
+        "played-at time on separate lines.\n"
+        "Timestamps can be Last.fm dates, ISO dates, or relative times such "
+        "as “5 minutes ago”. Relative times use your current local time."
+    )
+)
+custom_instructions.pack(fill="x", pady=(0, 8))
+
+custom_text_frame = tk.Frame(custom_tab)
+custom_text_frame.pack(fill="both", expand=True)
+
+custom_scrollbar = tk.Scrollbar(custom_text_frame, orient="vertical")
+custom_input_box = tk.Text(
+    custom_text_frame,
+    wrap="word",
+    yscrollcommand=custom_scrollbar.set
+)
+custom_input_box.bind("<Control-c>", copy_selected_text)
+custom_scrollbar.config(command=custom_input_box.yview)
+custom_scrollbar.pack(side="right", fill="y")
+custom_input_box.pack(side="left", fill="both", expand=True)
+
+custom_action_button = tk.Button(
+    custom_tab,
+    text="Clean and add to JSON",
+    command=add_pasted_scrobbles,
+    height=2
+)
+custom_action_button.pack(pady=(10, 5))
+
+custom_status = tk.Label(
+    custom_tab,
+    justify="left",
+    anchor="w",
+    wraplength=850
+)
+custom_status.pack(fill="x")
 
 root.mainloop()
