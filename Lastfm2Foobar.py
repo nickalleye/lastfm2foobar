@@ -50,6 +50,7 @@ def convert():
 
     output_box.insert(tk.END, "Starting conversion...\n\n")
     convert_button.config(state=tk.DISABLED)
+    ok_button.config(state=tk.DISABLED)
 
     messages = Queue()
 
@@ -95,6 +96,7 @@ def convert():
                             "\n✅ Conversion completed successfully."
                         )
                     convert_button.config(state=tk.NORMAL)
+                    ok_button.config(state=tk.NORMAL)
                     output_box.see(tk.END)
                     return
         except Empty:
@@ -175,15 +177,27 @@ for row, (label, variable, title, types) in enumerate(file_rows):
 
 files_frame.grid_columnconfigure(1, weight=1)
 
+buttons_frame = tk.Frame(frame)
+buttons_frame.pack(pady=15)
+
 convert_button = tk.Button(
-    frame,
+    buttons_frame,
     text="Convert",
     command=convert,
     height=2,
     width=20
 )
+convert_button.pack(side="left", padx=5)
 
-convert_button.pack(pady=15)
+ok_button = tk.Button(
+    buttons_frame,
+    text="OK",
+    command=root.destroy,
+    height=2,
+    width=10,
+    state=tk.DISABLED
+)
+ok_button.pack(side="left", padx=5)
 
 output_frame = tk.Frame(frame)
 output_frame.pack(fill="both", expand=True)
