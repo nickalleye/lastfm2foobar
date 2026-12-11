@@ -97,11 +97,14 @@ playback_statistics_backup.xml
 
 # Step 4. Select the Files and run Lastfm2Foobar.exe
 
-Run `Lastfm2Foobar.exe`. Use **Browse...** to select the Last.fm JSON export,
+
+- Download the archive from the releases page - https://github.com/nickalleye/lastfm2foobar/releases and extract Lastfm2Foobar.exe to a desired folder.  
+
+- Run `Lastfm2Foobar.exe`. Use **Browse...** to select the Last.fm JSON export,
 the foobar2000 library text export, and the Playback Statistics XML export.
 The files can have any names and be in different directories.
 
-The generated `playback_statistics_import.xml` and `unmatched.txt` are saved
+- The generated `playback_statistics_import.xml` and `unmatched.txt` are saved
 next to the selected Playback Statistics XML file.
 
 ---
