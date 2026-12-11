@@ -46,11 +46,8 @@ based on your complete Last.fm listening history.
 
 Open https://lastfm.ghan.nl/export/ and export your complete listening history as JSON. Could take a while and multiple attempts.
 
-Save the file as:
-
-```text
-lastfm.json
-```
+Save the export anywhere. The application lets you select it, so it does not
+need to be renamed or placed next to the executable.
 
 ---
 
@@ -74,11 +71,7 @@ Use the following formatting string (in a Track Pattern field):
 %path%|%artist%|%album%|%title%
 ```
 
-Save the output as:
-
-```text
-library.txt
-```
+Save the output anywhere as a text file. The application lets you select it.
 
 ---
 
@@ -92,11 +85,7 @@ Library
 → Export Statistics
 ```
 
-Save the file as:
-
-```text
-playback_statistics.xml
-```
+Save the file anywhere. The application lets you select it.
 
 Create a backup copy:
 
@@ -106,15 +95,14 @@ playback_statistics_backup.xml
 
 ---
 
-# Step 4. Prepare the Files and run Lastfm2Foobar.exe
+# Step 4. Select the Files and run Lastfm2Foobar.exe
 
-Make sure the following files are located in the same directory as Lastfm2Foobar.exe:
+Run `Lastfm2Foobar.exe`. Use **Browse...** to select the Last.fm JSON export,
+the foobar2000 library text export, and the Playback Statistics XML export.
+The files can have any names and be in different directories.
 
-```text
-lastfm.json
-library.txt
-playback_statistics.xml
-```
+The generated `playback_statistics_import.xml` and `unmatched.txt` are saved
+next to the selected Playback Statistics XML file.
 
 ---
 
@@ -150,13 +138,13 @@ Please note that this particular script doesn't work with ratings and "added tim
 
 3. Export playback_statistics.xml
 
-4. Place all files next to Lastfm2Foobar.exe
+4. Select the three files with Browse... in Lastfm2Foobar.exe
 
 5. Run:
    Lastfm2Foobar.exe
 
-6. Import:
-   playback_statistics_import.xml
+6. Import `playback_statistics_import.xml` from the folder containing the
+   selected Playback Statistics XML file
 
 7. Done
 ```

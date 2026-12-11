@@ -102,7 +102,13 @@ def unix_to_friendly(unix_ts):
     ).strftime("%Y-%m-%d %H:%M:%S")
 
 
-def convert(base_dir=None, progress_callback=None):
+def convert(
+    base_dir=None,
+    progress_callback=None,
+    lastfm_path=None,
+    library_path=None,
+    playback_path=None
+):
     def log(*values):
         if progress_callback is None:
             print(*values)
@@ -111,11 +117,11 @@ def convert(base_dir=None, progress_callback=None):
 
     base_dir = Path(base_dir) if base_dir is not None else Path.cwd()
 
-    lastfm_path = base_dir / LASTFM_JSON
-    library_path = base_dir / LIBRARY_TXT
-    playback_path = base_dir / PLAYBACK_XML
-    output_path = base_dir / OUTPUT_XML
-    unmatched_path = base_dir / "unmatched.txt"
+    lastfm_path = Path(lastfm_path) if lastfm_path else base_dir / LASTFM_JSON
+    library_path = Path(library_path) if library_path else base_dir / LIBRARY_TXT
+    playback_path = Path(playback_path) if playback_path else base_dir / PLAYBACK_XML
+    output_path = playback_path.parent / OUTPUT_XML
+    unmatched_path = playback_path.parent / "unmatched.txt"
 
     log("Loading Last.fm JSON...")
 
