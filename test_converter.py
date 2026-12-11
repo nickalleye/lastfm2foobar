@@ -7,6 +7,7 @@ from pathlib import Path
 from converter import (
     append_custom_scrobbles,
     clean_lastfm_json,
+    convert,
     normalize,
     parse_custom_scrobbles
 )
@@ -128,12 +129,17 @@ class CustomScrobbleTests(unittest.TestCase):
         self.assertEqual(len(tracks), 2)
         self.assertEqual(tracks[0]["name"], "Devil Drink")
         self.assertEqual(tracks[0]["artist"], {"#text": "Warlord"})
+        self.assertEqual(tracks[0]["album"], {"#text": "Warlord"})
         self.assertEqual(
             tracks[0]["date"]["uts"],
             str(int((now - timedelta(minutes=8)).timestamp()))
         )
         self.assertEqual(tracks[1]["name"], "Angel of the Highway")
         self.assertEqual(tracks[1]["artist"], {"#text": "Zior"})
+        self.assertEqual(
+            tracks[1]["album"],
+            {"#text": "Every Inch a Man"}
+        )
         self.assertEqual(
             tracks[1]["date"]["uts"],
             str(int((now - timedelta(hours=1)).timestamp()))
@@ -163,12 +169,17 @@ class CustomScrobbleTests(unittest.TestCase):
         self.assertEqual(len(tracks), 2)
         self.assertEqual(tracks[0]["name"], "Devil Drink")
         self.assertEqual(tracks[0]["artist"], {"#text": "Warlord"})
+        self.assertEqual(tracks[0]["album"], {"#text": "Warlord"})
         self.assertEqual(
             tracks[0]["date"]["uts"],
             str(int((now - timedelta(minutes=8)).timestamp()))
         )
         self.assertEqual(tracks[1]["name"], "Angel of the Highway")
         self.assertEqual(tracks[1]["artist"], {"#text": "Zior"})
+        self.assertEqual(
+            tracks[1]["album"],
+            {"#text": "Every Inch a Man"}
+        )
         self.assertEqual(
             tracks[1]["date"]["uts"],
             str(int((now - timedelta(hours=1)).timestamp()))
@@ -186,6 +197,7 @@ class CustomScrobbleTests(unittest.TestCase):
         self.assertEqual(len(tracks), 2)
         self.assertEqual(tracks[0]["name"], "Human Behaviour")
         self.assertEqual(tracks[0]["artist"], {"#text": "Björk"})
+        self.assertEqual(tracks[0]["album"], {"#text": "Debut"})
         self.assertEqual(
             tracks[0]["date"]["uts"],
             str(int((now - timedelta(minutes=5)).timestamp()))
@@ -235,7 +247,8 @@ class CustomScrobbleTests(unittest.TestCase):
             count = append_custom_scrobbles(
                 source_path,
                 output_path,
-                "Added song | Added artist | 2026-12-11T13:15:00Z"
+                "Added song | Added artist | Added album | "
+                "2026-12-11T13:15:00Z"
             )
 
             result = json.loads(output_path.read_text(encoding="utf-8"))
@@ -246,6 +259,7 @@ class CustomScrobbleTests(unittest.TestCase):
                 {
                     "artist": {"#text": "Added artist"},
                     "name": "Added song",
+                    "album": {"#text": "Added album"},
                     "date": {
                         "uts": "1796994900",
                         "#text": "11 Dec 2026, 13:15",
@@ -259,6 +273,105 @@ class CustomScrobbleTests(unittest.TestCase):
                 source_path.read_text(encoding="utf-8"),
                 source_contents
             )
+
+    def test_custom_scrobbles_update_playback_xml_and_change_log(self):
+        now = datetime(2026, 12, 12, 15, 0, tzinfo=UTC).astimezone()
+        with tempfile.TemporaryDirectory() as directory:
+            directory_path = Path(directory)
+            source_path = directory_path / "clean.json"
+            custom_path = directory_path / "clean_custom.json"
+            library_path = directory_path / "library.txt"
+            playback_path = directory_path / "playback_statistics.xml"
+            track_path = r"C:\Music\Warlord\Warlord\Devil Drink.flac"
+
+            source_path.write_text('[{"track": []}]\n', encoding="utf-8")
+            library_path.write_text(
+                f"{track_path}|Warlord|Warlord|Devil Drink\n",
+                encoding="utf-8"
+            )
+            playback_path.write_text(
+                f'<Entries><Entry Count="0"><Item Path="{track_path}">'
+                f'</Item></Entry></Entries>',
+                encoding="utf-8"
+            )
+            append_custom_scrobbles(
+                source_path,
+                custom_path,
+                "Warlord\n\n"
+                "Love this track\n"
+                "\tDevil Drink\n"
+                "\tWarlord\n\n"
+                "Buy\n\n"
+                "More\n"
+                "\t8 minutes ago",
+                now=now
+            )
+
+            result = convert(
+                lastfm_path=custom_path,
+                library_path=library_path,
+                playback_path=playback_path
+            )
+
+            output_xml = Path(result["output"]).read_text(encoding="utf-8")
+            change_log = Path(result["changes_log"]).read_text(
+                encoding="utf-8"
+            )
+            self.assertEqual(result["updated"], 1)
+            self.assertEqual(result["changes"], 1)
+            self.assertIn('Count="1"', output_xml)
+            self.assertIn("Devil Drink", change_log)
+            self.assertIn("now 1", change_log)
+
+    def test_legacy_albumless_scrobbles_match_unique_library_album(self):
+        with tempfile.TemporaryDirectory() as directory:
+            directory_path = Path(directory)
+            lastfm_path = directory_path / "clean_custom.json"
+            library_path = directory_path / "library.txt"
+            playback_path = directory_path / "playback_statistics.xml"
+            track_path = r"C:\Music\Warlord\Warlord\Devil Drink.flac"
+            lastfm_path.write_text(
+                json.dumps([{
+                    "track": [
+                        {
+                            "artist": {"#text": "Warlord"},
+                            "album": {"#text": "Warlord"},
+                            "name": "Devil Drink",
+                            "date": {"uts": "1796990000"},
+                        },
+                        {
+                            "artist": {"#text": "Warlord"},
+                            "name": "Devil Drink",
+                            "date": {"uts": "1796995000"},
+                        },
+                    ]
+                }]),
+                encoding="utf-8"
+            )
+            library_path.write_text(
+                f"{track_path}|Warlord|Warlord|Devil Drink\n",
+                encoding="utf-8"
+            )
+            playback_path.write_text(
+                f'<Entries><Entry Count="1"><Item Path="{track_path}">'
+                f'</Item></Entry></Entries>',
+                encoding="utf-8"
+            )
+
+            result = convert(
+                lastfm_path=lastfm_path,
+                library_path=library_path,
+                playback_path=playback_path
+            )
+
+            output_xml = Path(result["output"]).read_text(encoding="utf-8")
+            change_log = Path(result["changes_log"]).read_text(
+                encoding="utf-8"
+            )
+            self.assertEqual(result["updated"], 1)
+            self.assertEqual(result["changes"], 1)
+            self.assertIn('Count="2"', output_xml)
+            self.assertIn("now 2", change_log)
 
     def test_rejects_text_without_a_supported_scrobble(self):
         with self.assertRaisesRegex(ValueError, "No scrobbles found"):

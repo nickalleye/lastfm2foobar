@@ -154,6 +154,7 @@ def _parse_lastfm_markdown_row(line, now_local):
     track = None
     artist = None
     artist_slug = None
+    album = None
     link_pattern = re.compile(
         r'\[([^\]]*)\]\((https?://[^\s)]+)(?:\s+"[^"]*")?\)'
     )
@@ -173,12 +174,14 @@ def _parse_lastfm_markdown_row(line, now_local):
                 if label:
                     track = label
                 artist_slug = "/".join(artist_parts[:marker_index])
-            elif len(artist_parts) == 1 and label:
-                artist = label
+            elif artist_parts:
+                artist = label or artist_parts[0]
+                if len(artist_parts) > 1:
+                    album = "/".join(artist_parts[1:])
 
     artist = artist or artist_slug
     if track and artist:
-        return track, artist, timestamp
+        return track, artist, album, timestamp
     return None
 
 
@@ -197,8 +200,20 @@ def parse_custom_scrobbles(text, now=None):
                 "play track"
             }
         ]
-        if prefer_last_fields and len(values) > 2:
-            values = values[-2:]
+        album = ""
+        if prefer_last_fields:
+            if len(values) >= 3:
+                album, title, artist = values[-3:]
+            elif len(values) == 2:
+                title, artist = values
+            else:
+                title = artist = ""
+        elif len(values) >= 2:
+            title, artist = values[:2]
+            if len(values) >= 3:
+                album = values[2]
+        else:
+            title = artist = ""
         if len(values) < 2:
             raise ValueError(
                 "Each scrobble needs a track title, artist, and timestamp."
@@ -206,9 +221,9 @@ def parse_custom_scrobbles(text, now=None):
 
         utc_timestamp = int(timestamp.timestamp())
         utc_time = datetime.fromtimestamp(utc_timestamp, UTC)
-        parsed_tracks.append({
-            "artist": {"#text": values[1]},
-            "name": values[0],
+        track = {
+            "artist": {"#text": artist},
+            "name": title,
             "date": {
                 "uts": str(utc_timestamp),
                 "#text": (
@@ -217,7 +232,10 @@ def parse_custom_scrobbles(text, now=None):
                     f"{utc_time.year}, {utc_time:%H:%M}"
                 ),
             }
-        })
+        }
+        if album:
+            track["album"] = {"#text": album}
+        parsed_tracks.append(track)
 
     block = []
 
@@ -257,8 +275,15 @@ def parse_custom_scrobbles(text, now=None):
         markdown_row = _parse_lastfm_markdown_row(line, now_local)
         if markdown_row is not None:
             flush_block()
-            title, artist, timestamp = markdown_row
-            make_track([title, artist], timestamp)
+            title, artist, album, timestamp = markdown_row
+            track_fields = [title, artist]
+            if album:
+                track_fields = [album, title, artist]
+            make_track(
+                track_fields,
+                timestamp,
+                prefer_last_fields=bool(album)
+            )
             continue
 
         row_fields = re.split(r"\t+|\s*\|\s*", line)
@@ -567,9 +592,8 @@ def convert(
     log("Unique tracks:", len(stats))
     log("Loading library...")
 
-    library = {}
-    unmatched_library_tracks = []
-
+    library_entries = []
+    library_albums_by_track = defaultdict(set)
     with library_path.open("r", encoding="utf-8", errors="ignore") as f:
         for line in f:
             parts = line.rstrip().split("|")
@@ -584,20 +608,48 @@ def convert(
             else:
                 continue
 
-            key = make_key(artist, album, title)
-            track_stats = stats.get(key)
-            library[path] = {
-                "stats": track_stats,
-                "artist": artist,
-                "album": album,
-                "title": title,
-                "year": year,
-            }
-
-            if track_stats is None:
-                unmatched_library_tracks.append(
-                    f"{artist} | {album} | {title}"
+            library_entries.append((path, artist, album, title, year))
+            if album:
+                artist_title_key = (
+                    normalize(artist),
+                    normalize(title)
                 )
+                library_albums_by_track[artist_title_key].add(
+                    normalize(album)
+                )
+
+    library = {}
+    unmatched_library_tracks = []
+    for path, artist, album, title, year in library_entries:
+        key = make_key(artist, album, title)
+        track_stats = stats.get(key)
+        albumless_stats = stats.get(make_key(artist, "", title))
+        artist_title_key = (normalize(artist), normalize(title))
+        if (
+            albumless_stats
+            and len(library_albums_by_track[artist_title_key]) == 1
+        ):
+            if track_stats:
+                track_stats = {
+                    "count": track_stats["count"] + albumless_stats["count"],
+                    "first": min(track_stats["first"], albumless_stats["first"]),
+                    "last": max(track_stats["last"], albumless_stats["last"]),
+                }
+            else:
+                track_stats = albumless_stats
+
+        library[path] = {
+            "stats": track_stats,
+            "artist": artist,
+            "album": album,
+            "title": title,
+            "year": year,
+        }
+
+        if track_stats is None:
+            unmatched_library_tracks.append(
+                f"{artist} | {album} | {title}"
+            )
 
     log("Reading XML...")
 
