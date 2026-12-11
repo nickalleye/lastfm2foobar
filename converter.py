@@ -122,6 +122,7 @@ def convert(
     playback_path = Path(playback_path) if playback_path else base_dir / PLAYBACK_XML
     output_path = playback_path.parent / OUTPUT_XML
     unmatched_path = playback_path.parent / "unmatched.txt"
+    changes_log_path = playback_path.parent / "playback_statistics_changes.txt"
 
     log("Loading Last.fm JSON...")
 
@@ -202,13 +203,25 @@ def convert(
         for line in f:
             parts = line.rstrip().split("|")
 
-            if len(parts) != 4:
+            if len(parts) == 4:
+                path, artist, album, title = parts
+                year = ""
+            elif len(parts) == 5:
+                path, artist, album, title, date = parts
+                year_match = re.search(r"(?<!\d)(\d{4})(?!\d)", date)
+                year = year_match.group(1) if year_match else ""
+            else:
                 continue
 
-            path, artist, album, title = parts
             key = make_key(artist, album, title)
             track_stats = stats.get(key)
-            library[path] = track_stats
+            library[path] = {
+                "stats": track_stats,
+                "artist": artist,
+                "album": album,
+                "title": title,
+                "year": year,
+            }
 
             if track_stats is None:
                 unmatched_library_tracks.append(
@@ -228,6 +241,7 @@ def convert(
 
     log("XML entries found:", len(matches))
     updated = 0
+    count_changes = []
 
     def patch_entry(match):
         nonlocal updated
@@ -243,20 +257,46 @@ def convert(
 
         info = library[path]
 
-        if not info:
+        track_stats = info["stats"]
+        if not track_stats:
             return full
 
-        count = str(info["count"])
-        first_ft = unix_to_filetime(info["first"])
-        last_ft = unix_to_filetime(info["last"])
-        first_friendly = unix_to_friendly(info["first"])
-        last_friendly = unix_to_friendly(info["last"])
+        count = str(track_stats["count"])
+        count_attribute = re.search(r'\bCount="([^"]*)"', entry_attrs)
+        old_count = count_attribute.group(1) if count_attribute else "0"
+        try:
+            old_count_value = int(old_count)
+        except ValueError:
+            old_count_value = None
 
-        entry_attrs = re.sub(
-            r'Count="[^"]*"',
-            f'Count="{count}"',
-            entry_attrs
-        )
+        if old_count_value != track_stats["count"]:
+            track_name = (
+                f"{info['artist'] or 'Unknown artist'} - "
+                f"{info['title'] or 'Unknown title'}"
+            )
+            release = " - ".join(
+                value for value in (info["year"], info["album"]) if value
+            )
+            if release:
+                track_name += f" ({release})"
+            count_changes.append(
+                f"{len(count_changes) + 1} - {track_name} "
+                f"было {old_count or '0'}, стало {count}"
+            )
+
+        if count_attribute:
+            entry_attrs = re.sub(
+                r'Count="[^"]*"',
+                f'Count="{count}"',
+                entry_attrs
+            )
+        else:
+            entry_attrs += f' Count="{count}"'
+
+        first_ft = unix_to_filetime(track_stats["first"])
+        last_ft = unix_to_filetime(track_stats["last"])
+        first_friendly = unix_to_friendly(track_stats["first"])
+        last_friendly = unix_to_friendly(track_stats["last"])
 
         if "FirstPlayed=" in entry_attrs:
             entry_attrs = re.sub(
@@ -309,15 +349,28 @@ def convert(
         for item in unmatched_library_tracks:
             f.write(item + "\n")
 
+    with changes_log_path.open("w", encoding="utf-8") as f:
+        f.write(
+            "Изменения количества воспроизведений по сравнению с "
+            f"{playback_path.name}:\n\n"
+        )
+        if count_changes:
+            f.write("\n".join(count_changes) + "\n")
+        else:
+            f.write("Изменений количества воспроизведений не найдено.\n")
+
     log("Updated:", updated)
     log("No scrobbles found:", len(unmatched_library_tracks))
     log("Created:", OUTPUT_XML)
     log("Created: unmatched.txt")
+    log("Created:", changes_log_path.name)
 
     return {
         "updated": updated,
         "unmatched": len(unmatched_library_tracks),
         "output": str(output_path),
+        "changes": len(count_changes),
+        "changes_log": str(changes_log_path),
     }
 
 
