@@ -5,7 +5,7 @@ from tkinter import filedialog
 from queue import Empty, Queue
 from threading import Thread
 
-from converter import convert as run_conversion
+from converter import clean_lastfm_json, convert as run_conversion
 
 
 def application_directory():
@@ -55,6 +55,7 @@ def convert():
 
     output_box.insert(tk.END, "Starting conversion...\n\n")
     convert_button.config(state=tk.DISABLED)
+    clean_button.config(state=tk.DISABLED)
     ok_button.config(state=tk.DISABLED)
 
     messages = Queue()
@@ -101,6 +102,7 @@ def convert():
                             "\n✅ Conversion completed successfully."
                         )
                     convert_button.config(state=tk.NORMAL)
+                    clean_button.config(state=tk.NORMAL)
                     ok_button.config(state=tk.NORMAL)
                     output_box.see(tk.END)
                     return
@@ -110,6 +112,38 @@ def convert():
         root.after(100, update_output)
 
     root.after(100, update_output)
+
+
+def clean_json():
+    source_path = lastfm_path.get().strip()
+    if not source_path or not os.path.isfile(source_path):
+        output_box.delete("1.0", tk.END)
+        output_box.insert(tk.END, "Select a valid Last.fm JSON file first.")
+        return
+
+    destination_path = filedialog.asksaveasfilename(
+        title="Save cleaned Last.fm JSON",
+        initialdir=os.path.dirname(source_path),
+        initialfile="lastfm_clean.json",
+        defaultextension=".json",
+        filetypes=file_types["lastfm"]
+    )
+    if not destination_path:
+        return
+
+    output_box.delete("1.0", tk.END)
+    try:
+        track_count = clean_lastfm_json(source_path, destination_path)
+    except (OSError, ValueError) as error:
+        output_box.insert(tk.END, f"❌ JSON cleaning failed:\n{error}")
+        return
+
+    output_box.insert(
+        tk.END,
+        f"✅ Cleaned {track_count:,} tracks.\n"
+        f"Saved to: {os.path.normpath(destination_path)}\n\n"
+        "You can edit this file or select it as the Last.fm JSON input."
+    )
 
 
 root = tk.Tk()
@@ -133,7 +167,9 @@ instructions = tk.Label(
     frame,
     justify="left",
     text=(
-        "Choose the three input files with Browse, then click Convert."
+        "Choose the three input files with Browse, then click Convert. "
+        "To create an editable Last.fm export, select its JSON and click "
+        "Clean JSON."
     )
 )
 
@@ -192,6 +228,15 @@ files_frame.grid_columnconfigure(1, weight=1)
 
 buttons_frame = tk.Frame(frame)
 buttons_frame.pack(pady=15)
+
+clean_button = tk.Button(
+    buttons_frame,
+    text="Clean JSON",
+    command=clean_json,
+    height=2,
+    width=20
+)
+clean_button.pack(side="left", padx=5)
 
 convert_button = tk.Button(
     buttons_frame,

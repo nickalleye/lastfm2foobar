@@ -49,6 +49,13 @@ Open https://lastfm.ghan.nl/export/ and export your complete listening history a
 Save the export anywhere. The application lets you select it, so it does not
 need to be renamed or placed next to the executable.
 
+If you want a smaller, editable export, select the JSON in Lastfm2Foobar and
+click **Clean JSON**. Choose a separate output file; the original is left
+unchanged. The cleaned file keeps artist, album, track name, and date fields
+used by the converter, and removes image links and other Last.fm metadata.
+You can edit it or add tracks in the same JSON format, then select that file
+for conversion.
+
 ---
 
 # Step 2. Export Your foobar2000 Library

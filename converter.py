@@ -34,6 +34,67 @@ PLAYBACK_XML = "playback_statistics.xml"
 OUTPUT_XML = "playback_statistics_import.xml"
 
 
+def clean_lastfm_json(input_path, output_path):
+    input_path = Path(input_path)
+    output_path = Path(output_path)
+
+    if input_path.resolve() == output_path.resolve():
+        raise ValueError("Choose a different output file to keep the original.")
+
+    with input_path.open("r", encoding="utf-8") as source:
+        data = json.load(source)
+
+    if not isinstance(data, list):
+        raise ValueError("Expected the Last.fm export to contain a list.")
+
+    clean_tracks = []
+    for group in data:
+        if not isinstance(group, dict):
+            continue
+
+        tracks = group.get("track")
+        if not isinstance(tracks, list):
+            continue
+
+        for track in tracks:
+            if not isinstance(track, dict):
+                continue
+
+            clean_track = {}
+            for field in ("artist", "album"):
+                value = track.get(field)
+                if isinstance(value, dict) and "#text" in value:
+                    clean_track[field] = {"#text": value["#text"]}
+                elif isinstance(value, str):
+                    clean_track[field] = {"#text": value}
+
+            if "name" in track:
+                clean_track["name"] = track["name"]
+
+            date = track.get("date")
+            if isinstance(date, dict):
+                clean_date = {
+                    field: date[field]
+                    for field in ("uts", "#text")
+                    if field in date
+                }
+                if clean_date:
+                    clean_track["date"] = clean_date
+
+            clean_tracks.append(clean_track)
+
+    with output_path.open("w", encoding="utf-8", newline="") as destination:
+        json.dump(
+            [{"track": clean_tracks}],
+            destination,
+            ensure_ascii=False,
+            indent=2
+        )
+        destination.write("\n")
+
+    return len(clean_tracks)
+
+
 def normalize(text):
 
     if not text:
@@ -281,7 +342,7 @@ def convert(
                 track_name += f" ({release})"
             count_changes.append(
                 f"{len(count_changes) + 1} - {track_name} "
-                f"было {old_count or '0'}, стало {count}"
+                f"was {old_count or '0'}, now {count}"
             )
 
         if count_attribute:
@@ -351,13 +412,13 @@ def convert(
 
     with changes_log_path.open("w", encoding="utf-8") as f:
         f.write(
-            "Изменения количества воспроизведений по сравнению с "
+            "Play count changes compared with "
             f"{playback_path.name}:\n\n"
         )
         if count_changes:
             f.write("\n".join(count_changes) + "\n")
         else:
-            f.write("Изменений количества воспроизведений не найдено.\n")
+            f.write("No play count changes found.\n")
 
     log("Updated:", updated)
     log("No scrobbles found:", len(unmatched_library_tracks))
