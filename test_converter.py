@@ -1,9 +1,15 @@
 import json
 import tempfile
 import unittest
+from datetime import datetime, timedelta, UTC
 from pathlib import Path
 
-from converter import clean_lastfm_json
+from converter import (
+    append_custom_scrobbles,
+    clean_lastfm_json,
+    normalize,
+    parse_custom_scrobbles
+)
 
 
 class CleanLastfmJsonTests(unittest.TestCase):
@@ -94,6 +100,139 @@ class CleanLastfmJsonTests(unittest.TestCase):
                 clean_lastfm_json(source_path, output_path)
 
             self.assertFalse(output_path.exists())
+
+
+class CustomScrobbleTests(unittest.TestCase):
+    def test_parses_lastfm_markdown_table_rows(self):
+        now = datetime(2026, 12, 12, 15, 0, tzinfo=UTC).astimezone()
+        pasted_table = (
+            "| [](https://www.last.fm/music/Warlord/Warlord) | "
+            "Love this track | "
+            "[Devil Drink](https://www.last.fm/music/Warlord/_/Devil+Drink "
+            "\"Devil Drink\") | "
+            "[Warlord](https://www.last.fm/music/Warlord \"Warlord\") | "
+            "Buy | More | 8\u00a0minutes ago | |\n"
+            "| --- | --- | --- | --- | --- | --- | --- | --- |\n"
+            "| [Play track](https://open.spotify.com/track/id) | "
+            "[](https://www.last.fm/music/Zior/Every+Inch+a+Man) | "
+            "Love this track | "
+            "[Angel of the Highway](https://www.last.fm/music/Zior/_/"
+            "Angel+of+the+Highway \"Angel of the Highway\") | "
+            "[Zior](https://www.last.fm/music/Zior \"Zior\") | "
+            "Buy | More | an hour ago |"
+        )
+
+        tracks = parse_custom_scrobbles(pasted_table, now=now)
+
+        self.assertEqual(len(tracks), 2)
+        self.assertEqual(tracks[0]["name"], "Devil Drink")
+        self.assertEqual(tracks[0]["artist"], {"#text": "Warlord"})
+        self.assertEqual(
+            tracks[0]["date"]["uts"],
+            str(int((now - timedelta(minutes=8)).timestamp()))
+        )
+        self.assertEqual(tracks[1]["name"], "Angel of the Highway")
+        self.assertEqual(tracks[1]["artist"], {"#text": "Zior"})
+        self.assertEqual(
+            tracks[1]["date"]["uts"],
+            str(int((now - timedelta(hours=1)).timestamp()))
+        )
+
+    def test_parses_delimited_rows_and_relative_times(self):
+        now = datetime(2026, 12, 12, 15, 0, tzinfo=UTC).astimezone()
+
+        tracks = parse_custom_scrobbles(
+            "Human Behaviour | Björk | Debut | 5 minutes ago\n"
+            "Army of Me\tBjörk\t2026-12-11T13:15:00Z",
+            now=now
+        )
+
+        self.assertEqual(len(tracks), 2)
+        self.assertEqual(tracks[0]["name"], "Human Behaviour")
+        self.assertEqual(tracks[0]["artist"], {"#text": "Björk"})
+        self.assertEqual(
+            tracks[0]["date"]["uts"],
+            str(int((now - timedelta(minutes=5)).timestamp()))
+        )
+        self.assertEqual(
+            tracks[0]["date"]["#text"],
+            "12 Dec 2026, 14:55"
+        )
+        self.assertEqual(tracks[1]["name"], "Army of Me")
+        self.assertEqual(tracks[1]["date"]["uts"], "1796994900")
+
+    def test_parses_multiline_scrobble_blocks(self):
+        now = datetime(2026, 12, 12, 15, 0, tzinfo=UTC).astimezone()
+        expected_timestamp = int(
+            datetime(2026, 12, 11, 13, 15).astimezone().timestamp()
+        )
+
+        tracks = parse_custom_scrobbles(
+            "Track title\nArtist name\nAlbum name\n"
+            "11 Dec 2026, 13:15",
+            now=now
+        )
+
+        self.assertEqual(len(tracks), 1)
+        self.assertEqual(tracks[0]["name"], "Track title")
+        self.assertEqual(tracks[0]["artist"], {"#text": "Artist name"})
+        self.assertEqual(
+            tracks[0]["date"]["uts"],
+            str(expected_timestamp)
+        )
+
+    def test_appends_tracks_to_a_custom_copy_without_changing_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source_path = Path(directory) / "clean.json"
+            output_path = Path(directory) / "clean_custom.json"
+            source_contents = (
+                "[\n"
+                "    {\n"
+                '        "track": [\n'
+                '            {"name": "Existing"}\n'
+                "        ]\n"
+                "    }\n"
+                "]\n"
+            )
+            source_path.write_text(source_contents, encoding="utf-8")
+
+            count = append_custom_scrobbles(
+                source_path,
+                output_path,
+                "Added song | Added artist | 2026-12-11T13:15:00Z"
+            )
+
+            result = json.loads(output_path.read_text(encoding="utf-8"))
+            self.assertEqual(count, 1)
+            self.assertEqual(result[0]["track"][0], {"name": "Existing"})
+            self.assertEqual(
+                result[0]["track"][1],
+                {
+                    "artist": {"#text": "Added artist"},
+                    "name": "Added song",
+                    "date": {
+                        "uts": "1796994900",
+                        "#text": "11 Dec 2026, 13:15",
+                    },
+                }
+            )
+            self.assertTrue(
+                output_path.read_text(encoding="utf-8").startswith("[\n    {")
+            )
+            self.assertEqual(
+                source_path.read_text(encoding="utf-8"),
+                source_contents
+            )
+
+    def test_rejects_text_without_a_supported_scrobble(self):
+        with self.assertRaisesRegex(ValueError, "No scrobbles found"):
+            parse_custom_scrobbles("just some copied text")
+
+
+class TrackNameNormalizationTests(unittest.TestCase):
+    def test_preserves_names_in_non_latin_scripts(self):
+        self.assertEqual(normalize("Αθήνα"), "αθηνα")
+        self.assertEqual(normalize("東京事変"), "東京事変")
 
 
 if __name__ == "__main__":

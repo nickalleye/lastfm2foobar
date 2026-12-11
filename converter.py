@@ -25,13 +25,310 @@ import re
 import unicodedata
 from html import unescape
 from collections import defaultdict
-from datetime import datetime, UTC
+from datetime import datetime, timedelta, UTC
 from pathlib import Path
+from urllib.parse import unquote_plus, urlsplit
 
 LASTFM_JSON = "lastfm.json"
 LIBRARY_TXT = "library.txt"
 PLAYBACK_XML = "playback_statistics.xml"
 OUTPUT_XML = "playback_statistics_import.xml"
+LASTFM_MONTH_ABBREVIATIONS = (
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+)
+
+
+def _parse_scrobble_time(value, now_local):
+    value = value.strip().strip("[]()")
+    folded = value.casefold()
+
+    if folded in {"now", "just now"}:
+        return now_local
+
+    if folded in {"less than a minute ago", "a few seconds ago"}:
+        return now_local
+
+    relative = re.fullmatch(
+        r"(a|an|\d+)\s+(seconds?|minutes?|hours?|days?)\s+ago",
+        folded
+    )
+    if relative:
+        amount = 1 if relative.group(1) in {"a", "an"} else int(relative.group(1))
+        unit = relative.group(2).rstrip("s")
+        return now_local - timedelta(**{unit + "s": amount})
+
+    relative_day = re.fullmatch(
+        r"(today|yesterday)(?:\s+at\s+|,\s*)(\d{1,2}):(\d{2})",
+        folded
+    )
+    if relative_day:
+        day_name, hour, minute = relative_day.groups()
+        days_ago = 1 if day_name == "yesterday" else 0
+        day = (now_local - timedelta(days=days_ago)).date()
+        return now_local.replace(
+            year=day.year,
+            month=day.month,
+            day=day.day,
+            hour=int(hour),
+            minute=int(minute),
+            second=0,
+            microsecond=0
+        )
+
+    iso_value = value.replace("Z", "+00:00")
+    try:
+        parsed = datetime.fromisoformat(iso_value)
+        return parsed if parsed.tzinfo else parsed.astimezone()
+    except ValueError:
+        pass
+
+    numeric_formats = (
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%d %H:%M",
+        "%d.%m.%Y %H:%M",
+        "%d/%m/%Y %H:%M",
+        "%m/%d/%Y %H:%M",
+    )
+    for date_format in numeric_formats:
+        try:
+            return datetime.strptime(value, date_format).astimezone()
+        except ValueError:
+            continue
+
+    month_names = {
+        "jan": 1, "january": 1,
+        "feb": 2, "february": 2,
+        "mar": 3, "march": 3,
+        "apr": 4, "april": 4,
+        "may": 5,
+        "jun": 6, "june": 6,
+        "jul": 7, "july": 7,
+        "aug": 8, "august": 8,
+        "sep": 9, "sept": 9, "september": 9,
+        "oct": 10, "october": 10,
+        "nov": 11, "november": 11,
+        "dec": 12, "december": 12,
+    }
+    month_first = re.fullmatch(
+        r"([a-z]+)\s+(\d{1,2}),?\s+(\d{4}),?\s+(\d{1,2}):(\d{2})",
+        folded
+    )
+    day_first = re.fullmatch(
+        r"(\d{1,2})\s+([a-z]+)\s+(\d{4}),?\s+(\d{1,2}):(\d{2})",
+        folded
+    )
+    if month_first:
+        month_name, day, year, hour, minute = month_first.groups()
+        month = month_names.get(month_name)
+    elif day_first:
+        day, month_name, year, hour, minute = day_first.groups()
+        month = month_names.get(month_name)
+    else:
+        month = None
+
+    if month is not None:
+        try:
+            return datetime(
+                int(year), month, int(day), int(hour), int(minute)
+            ).astimezone()
+        except ValueError:
+            pass
+
+    return None
+
+
+def _parse_lastfm_markdown_row(line, now_local):
+    cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+    timestamps = [
+        _parse_scrobble_time(cell, now_local)
+        for cell in cells
+    ]
+    timestamp = next(
+        (value for value in timestamps if value is not None),
+        None
+    )
+    if timestamp is None:
+        return None
+
+    track = None
+    artist = None
+    artist_slug = None
+    link_pattern = re.compile(
+        r'\[([^\]]*)\]\((https?://[^\s)]+)(?:\s+"[^"]*")?\)'
+    )
+    for cell in cells:
+        for label, href in link_pattern.findall(cell):
+            path_parts = [
+                unquote_plus(part)
+                for part in urlsplit(href).path.split("/")
+                if part
+            ]
+            if not path_parts or path_parts[0] != "music":
+                continue
+
+            artist_parts = path_parts[1:]
+            if "_" in artist_parts:
+                marker_index = artist_parts.index("_")
+                if label:
+                    track = label
+                artist_slug = "/".join(artist_parts[:marker_index])
+            elif len(artist_parts) == 1 and label:
+                artist = label
+
+    artist = artist or artist_slug
+    if track and artist:
+        return track, artist, timestamp
+    return None
+
+
+def parse_custom_scrobbles(text, now=None):
+    now_local = (now or datetime.now().astimezone()).astimezone()
+
+    parsed_tracks = []
+
+    def make_track(fields, timestamp):
+        values = [
+            field.strip()
+            for field in fields
+            if field.strip().casefold() not in {
+                "track", "track name", "title", "name", "artist", "album",
+                "date", "played at"
+            }
+        ]
+        if len(values) < 2:
+            raise ValueError(
+                "Each scrobble needs a track title, artist, and timestamp."
+            )
+
+        utc_timestamp = int(timestamp.timestamp())
+        utc_time = datetime.fromtimestamp(utc_timestamp, UTC)
+        parsed_tracks.append({
+            "artist": {"#text": values[1]},
+            "name": values[0],
+            "date": {
+                "uts": str(utc_timestamp),
+                "#text": (
+                    f"{utc_time.day:02d} "
+                    f"{LASTFM_MONTH_ABBREVIATIONS[utc_time.month - 1]} "
+                    f"{utc_time.year}, {utc_time:%H:%M}"
+                ),
+            }
+        })
+
+    block = []
+
+    def flush_block():
+        nonlocal block
+        if not block:
+            return
+
+        timestamp = None
+        fields = []
+        for value in block:
+            parsed_time = _parse_scrobble_time(value, now_local)
+            if parsed_time is not None:
+                timestamp = parsed_time
+            else:
+                fields.append(value)
+        if timestamp is not None:
+            make_track(fields, timestamp)
+        block = []
+
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            flush_block()
+            continue
+
+        markdown_row = _parse_lastfm_markdown_row(line, now_local)
+        if markdown_row is not None:
+            flush_block()
+            title, artist, timestamp = markdown_row
+            make_track([title, artist], timestamp)
+            continue
+
+        row_fields = re.split(r"\t+|\s*\|\s*", line)
+        row_times = [
+            (index, _parse_scrobble_time(field, now_local))
+            for index, field in enumerate(row_fields)
+        ]
+        timestamp_fields = [
+            (index, timestamp)
+            for index, timestamp in row_times
+            if timestamp is not None
+        ]
+        if len(row_fields) > 1 and timestamp_fields:
+            flush_block()
+            time_index, timestamp = timestamp_fields[-1]
+            make_track(
+                row_fields[:time_index] + row_fields[time_index + 1:],
+                timestamp
+            )
+            continue
+
+        timestamp = _parse_scrobble_time(line, now_local)
+        if timestamp is not None:
+            if any(_parse_scrobble_time(value, now_local) for value in block):
+                flush_block()
+            block.append(line)
+            if len(block) > 1 and not any(
+                _parse_scrobble_time(value, now_local)
+                for value in block[:-1]
+            ):
+                flush_block()
+            continue
+
+        block.append(line)
+
+    flush_block()
+    if not parsed_tracks:
+        raise ValueError(
+            "No scrobbles found. Include each track's title, artist, and "
+            "a supported timestamp."
+        )
+    return parsed_tracks
+
+
+def append_custom_scrobbles(input_path, output_path, text, now=None):
+    input_path = Path(input_path)
+    output_path = Path(output_path)
+    if input_path.resolve() == output_path.resolve():
+        raise ValueError("Choose a different output file to keep the original.")
+
+    tracks = parse_custom_scrobbles(text, now=now)
+    with input_path.open("r", encoding="utf-8", newline="") as source:
+        source_text = source.read()
+    data = json.loads(source_text)
+
+    if not isinstance(data, list):
+        raise ValueError("Expected the cleaned JSON to contain a list.")
+
+    destination_group = next(
+        (
+            group for group in data
+            if isinstance(group, dict) and isinstance(group.get("track"), list)
+        ),
+        None
+    )
+    if destination_group is None:
+        raise ValueError("The JSON does not contain a Last.fm track list.")
+
+    destination_group["track"].extend(tracks)
+    with output_path.open("w", encoding="utf-8", newline="") as destination:
+        indentations = [
+            line[:len(line) - len(line.lstrip(" \t"))]
+            for line in source_text.splitlines()
+            if line.strip() and line[:1].isspace()
+        ]
+        indent = min(indentations, key=len) if indentations else None
+        line_ending = "\r\n" if "\r\n" in source_text else "\n"
+        output_text = json.dumps(data, ensure_ascii=False, indent=indent)
+        if line_ending != "\n":
+            output_text = output_text.replace("\n", line_ending)
+        destination.write(output_text + line_ending)
+
+    return len(tracks)
 
 
 def clean_lastfm_json(input_path, output_path):
@@ -136,7 +433,7 @@ def normalize(text):
     )
 
     # keep only letters and digits
-    text = re.sub(r"[^a-z0-9а-яё]", "", text)
+    text = re.sub(r"[^\w]", "", text, flags=re.UNICODE)
 
     return text
 
