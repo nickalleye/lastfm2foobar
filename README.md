@@ -28,11 +28,11 @@ This workflow takes:
 
 and generates:
 
-```text
-playback_statistics_import.xml
-```
+- `playback_statistics_import.xml` for importing into foobar2000
+- `playback_statistics_changes.txt`, a readable report of changed play counts
+- `unmatched.txt`, listing library tracks with no Last.fm scrobbles
 
-which can then be imported back into foobar2000 to restore:
+The import XML restores:
 
 - Play Count
 - First Played
@@ -68,10 +68,12 @@ Ctrl + A
 Use the following formatting string (in a Track Pattern field):
 
 ```text
-%path%|%artist%|%album%|%title%
+%path%|%artist%|%album%|%title%|%date%
 ```
 
 Save the output anywhere as a text file. The application lets you select it.
+The optional fifth field adds the track year to the change log. Existing
+four-field exports remain supported, but their log entries omit the year.
 
 ---
 
@@ -106,6 +108,8 @@ The files can have any names and be in different directories.
 
 - The generated `playback_statistics_import.xml` and `unmatched.txt` are saved
 next to the selected Playback Statistics XML file.
+- `playback_statistics_changes.txt` lists each changed play count in a
+readable format, including the previous and new counts.
 
 ---
 
@@ -137,7 +141,7 @@ Please note that this particular script doesn't work with ratings and "added tim
 1. Export JSON from Last.fm
 
 2. Export library.txt from foobar2000 using:
-   %path%|%artist%|%album%|%title%
+   %path%|%artist%|%album%|%title%|%date%
 
 3. Export playback_statistics.xml
 
@@ -149,7 +153,8 @@ Please note that this particular script doesn't work with ratings and "added tim
 6. Import `playback_statistics_import.xml` from the folder containing the
    selected Playback Statistics XML file
 
-7. Done
+7. Review `playback_statistics_changes.txt` in the same folder
+8. Done
 ```
 
 ---
