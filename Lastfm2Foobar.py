@@ -1,21 +1,55 @@
 import sys
 import os
 import tkinter as tk
+from tkinter import filedialog
 from queue import Empty, Queue
 from threading import Thread
 
 from converter import convert as run_conversion
 
 
+def application_directory():
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(sys.executable)
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+def browse_for_file(variable, title, filetypes):
+    path = filedialog.askopenfilename(
+        title=title,
+        filetypes=filetypes
+    )
+    if path:
+        variable.set(path)
+
+
 def convert():
     output_box.delete("1.0", tk.END)
+    selected_files = {
+        "Last.fm JSON": lastfm_path.get().strip(),
+        "Library export": library_path.get().strip(),
+        "Playback Statistics XML": playback_path.get().strip(),
+    }
+
+    missing = [
+        name for name, path in selected_files.items()
+        if not path
+    ]
+    invalid = [
+        name for name, path in selected_files.items()
+        if path and not os.path.isfile(path)
+    ]
+    if missing or invalid:
+        issues = []
+        if missing:
+            issues.append("Select a file for: " + ", ".join(missing))
+        if invalid:
+            issues.append("File not found for: " + ", ".join(invalid))
+        output_box.insert(tk.END, "\n".join(issues))
+        return
+
     output_box.insert(tk.END, "Starting conversion...\n\n")
     convert_button.config(state=tk.DISABLED)
-
-    if getattr(sys, "frozen", False):
-        base_path = os.path.dirname(sys.executable)
-    else:
-        base_path = os.path.dirname(os.path.abspath(__file__))
 
     messages = Queue()
 
@@ -24,7 +58,12 @@ def convert():
 
     def run():
         try:
-            run_conversion(base_path, progress_callback=report)
+            run_conversion(
+                lastfm_path=selected_files["Last.fm JSON"],
+                library_path=selected_files["Library export"],
+                playback_path=selected_files["Playback Statistics XML"],
+                progress_callback=report
+            )
         except Exception as e:
             messages.put(("error", str(e)))
         finally:
@@ -87,15 +126,54 @@ instructions = tk.Label(
     frame,
     justify="left",
     text=(
-        "Place the following files next to the application:\n\n"
-        "• lastfm.json\n"
-        "• library.txt\n"
-        "• playback_statistics.xml\n\n"
-        "Then click Convert."
+        "Choose the three input files with Browse, then click Convert."
     )
 )
 
 instructions.pack(anchor="w")
+
+file_types = {
+    "lastfm": [("JSON files", "*.json"), ("All files", "*.*")],
+    "library": [("Text files", "*.txt"), ("All files", "*.*")],
+    "playback": [("XML files", "*.xml"), ("All files", "*.*")],
+}
+
+app_directory = application_directory()
+lastfm_path = tk.StringVar(value=os.path.join(app_directory, "lastfm.json"))
+library_path = tk.StringVar(value=os.path.join(app_directory, "library.txt"))
+playback_path = tk.StringVar(
+    value=os.path.join(app_directory, "playback_statistics.xml")
+)
+
+files_frame = tk.Frame(frame)
+files_frame.pack(fill="x", pady=(12, 4))
+
+file_rows = (
+    ("Last.fm JSON", lastfm_path, "Choose Last.fm JSON", file_types["lastfm"]),
+    ("Library export", library_path, "Choose library text file", file_types["library"]),
+    (
+        "Playback Statistics XML",
+        playback_path,
+        "Choose Playback Statistics XML",
+        file_types["playback"]
+    ),
+)
+
+for row, (label, variable, title, types) in enumerate(file_rows):
+    tk.Label(files_frame, text=label).grid(
+        row=row, column=0, sticky="w", padx=(0, 8), pady=3
+    )
+    tk.Entry(files_frame, textvariable=variable).grid(
+        row=row, column=1, sticky="ew", pady=3
+    )
+    tk.Button(
+        files_frame,
+        text="Browse...",
+        command=lambda value=variable, dialog_title=title, filters=types:
+            browse_for_file(value, dialog_title, filters)
+    ).grid(row=row, column=2, padx=(8, 0), pady=3)
+
+files_frame.grid_columnconfigure(1, weight=1)
 
 convert_button = tk.Button(
     frame,
