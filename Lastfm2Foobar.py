@@ -345,8 +345,8 @@ custom_instructions = tk.Label(
     justify="left",
     anchor="w",
     text=(
-        "Paste a Markdown table copied from Last.fm, or recent scrobbles "
-        "in either format below:\n"
+        "Paste text copied from Last.fm, including a Markdown table or "
+        "plain-text list, or use either format below:\n"
         "• One row: track title | artist | optional album | played-at time "
         "(tab-separated rows work too).\n"
         "• One block per scrobble: track title, artist, optional album, then "

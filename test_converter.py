@@ -103,6 +103,42 @@ class CleanLastfmJsonTests(unittest.TestCase):
 
 
 class CustomScrobbleTests(unittest.TestCase):
+    def test_parses_plain_text_pasted_from_lastfm(self):
+        now = datetime(2026, 12, 12, 15, 0, tzinfo=UTC).astimezone()
+        pasted_text = (
+            "Warlord\n\n"
+            "Love this track\n"
+            "\tDevil Drink\n"
+            "\tWarlord\n\n"
+            "Buy\n\n"
+            "More\n"
+            "\t8 minutes ago\n\n"
+            "Play track\n\n"
+            "Every Inch a Man\n\n"
+            "Love this track\n"
+            "\tAngel of the Highway\n"
+            "\tZior\n\n"
+            "Buy\n\n"
+            "More\n"
+            "\tan hour ago"
+        )
+
+        tracks = parse_custom_scrobbles(pasted_text, now=now)
+
+        self.assertEqual(len(tracks), 2)
+        self.assertEqual(tracks[0]["name"], "Devil Drink")
+        self.assertEqual(tracks[0]["artist"], {"#text": "Warlord"})
+        self.assertEqual(
+            tracks[0]["date"]["uts"],
+            str(int((now - timedelta(minutes=8)).timestamp()))
+        )
+        self.assertEqual(tracks[1]["name"], "Angel of the Highway")
+        self.assertEqual(tracks[1]["artist"], {"#text": "Zior"})
+        self.assertEqual(
+            tracks[1]["date"]["uts"],
+            str(int((now - timedelta(hours=1)).timestamp()))
+        )
+
     def test_parses_lastfm_markdown_table_rows(self):
         now = datetime(2026, 12, 12, 15, 0, tzinfo=UTC).astimezone()
         pasted_table = (

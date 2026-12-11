@@ -57,7 +57,7 @@ You can edit it or add tracks in the same JSON format, then select that file
 for conversion.
 
 To append recent scrobbles copied from Last.fm, open **Add recent scrobbles**.
-Paste the Markdown table copied from Last.fm directly, or use rows as
+Paste the Markdown table or plain-text list copied from Last.fm directly, or use rows as
 `track title | artist | optional album | played-at time` (tabs also work),
 or paste each scrobble as a block with the title, artist, optional album, and
 timestamp on separate lines. Absolute Last.fm/ISO dates

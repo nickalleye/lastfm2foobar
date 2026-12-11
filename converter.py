@@ -187,15 +187,18 @@ def parse_custom_scrobbles(text, now=None):
 
     parsed_tracks = []
 
-    def make_track(fields, timestamp):
+    def make_track(fields, timestamp, prefer_last_fields=False):
         values = [
             field.strip()
             for field in fields
             if field.strip().casefold() not in {
                 "track", "track name", "title", "name", "artist", "album",
-                "date", "played at"
+                "date", "played at", "love this track", "buy", "more",
+                "play track"
             }
         ]
+        if prefer_last_fields and len(values) > 2:
+            values = values[-2:]
         if len(values) < 2:
             raise ValueError(
                 "Each scrobble needs a track title, artist, and timestamp."
@@ -232,13 +235,23 @@ def parse_custom_scrobbles(text, now=None):
             else:
                 fields.append(value)
         if timestamp is not None:
-            make_track(fields, timestamp)
+            make_track(
+                fields,
+                timestamp,
+                prefer_last_fields=plain_lastfm_text
+            )
         block = []
+
+    plain_lastfm_text = any(
+        line.strip().casefold() in {
+            "love this track", "buy", "more", "play track"
+        }
+        for line in text.splitlines()
+    )
 
     for raw_line in text.splitlines():
         line = raw_line.strip()
         if not line:
-            flush_block()
             continue
 
         markdown_row = _parse_lastfm_markdown_row(line, now_local)
