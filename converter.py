@@ -369,55 +369,72 @@ def append_custom_scrobbles(input_path, output_path, text, now=None):
     return len(tracks)
 
 
-def clean_lastfm_json(input_path, output_path):
+def clean_lastfm_json(input_path, output_path, progress_callback=None):
     input_path = Path(input_path)
     output_path = Path(output_path)
 
     if input_path.resolve() == output_path.resolve():
         raise ValueError("Choose a different output file to keep the original.")
 
+    if progress_callback is not None:
+        progress_callback("Loading Last.fm JSON...")
     with input_path.open("r", encoding="utf-8") as source:
         data = json.load(source)
 
     if not isinstance(data, list):
         raise ValueError("Expected the Last.fm export to contain a list.")
 
+    track_groups = [
+        group["track"]
+        for group in data
+        if isinstance(group, dict) and isinstance(group.get("track"), list)
+    ]
+    total_tracks = sum(len(tracks) for tracks in track_groups)
     clean_tracks = []
-    for group in data:
-        if not isinstance(group, dict):
-            continue
-
-        tracks = group.get("track")
-        if not isinstance(tracks, list):
-            continue
-
+    processed_tracks = 0
+    if progress_callback is not None:
+        progress_callback(f"Cleaning tracks: 0 / {total_tracks:,}")
+    for tracks in track_groups:
         for track in tracks:
-            if not isinstance(track, dict):
-                continue
+            processed_tracks += 1
+            if isinstance(track, dict):
+                clean_track = {}
+                for field in ("artist", "album"):
+                    value = track.get(field)
+                    if isinstance(value, dict) and "#text" in value:
+                        clean_track[field] = {"#text": value["#text"]}
+                    elif isinstance(value, str):
+                        clean_track[field] = {"#text": value}
 
-            clean_track = {}
-            for field in ("artist", "album"):
-                value = track.get(field)
-                if isinstance(value, dict) and "#text" in value:
-                    clean_track[field] = {"#text": value["#text"]}
-                elif isinstance(value, str):
-                    clean_track[field] = {"#text": value}
+                if "name" in track:
+                    clean_track["name"] = track["name"]
 
-            if "name" in track:
-                clean_track["name"] = track["name"]
+                date = track.get("date")
+                if isinstance(date, dict):
+                    clean_date = {
+                        field: date[field]
+                        for field in ("uts", "#text")
+                        if field in date
+                    }
+                    if clean_date:
+                        clean_track["date"] = clean_date
 
-            date = track.get("date")
-            if isinstance(date, dict):
-                clean_date = {
-                    field: date[field]
-                    for field in ("uts", "#text")
-                    if field in date
-                }
-                if clean_date:
-                    clean_track["date"] = clean_date
+                clean_tracks.append(clean_track)
 
-            clean_tracks.append(clean_track)
+            if (
+                progress_callback is not None
+                and (
+                    processed_tracks % 1000 == 0
+                    or processed_tracks == total_tracks
+                )
+            ):
+                progress_callback(
+                    f"Cleaning tracks: "
+                    f"{processed_tracks:,} / {total_tracks:,}"
+                )
 
+    if progress_callback is not None:
+        progress_callback("Saving cleaned JSON...")
     with output_path.open("w", encoding="utf-8", newline="") as destination:
         json.dump(
             [{"track": clean_tracks}],

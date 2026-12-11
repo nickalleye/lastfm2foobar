@@ -49,11 +49,19 @@ class CleanLastfmJsonTests(unittest.TestCase):
                 encoding="utf-8"
             )
             original_contents = source_path.read_text(encoding="utf-8")
+            progress_messages = []
 
-            count = clean_lastfm_json(source_path, output_path)
+            count = clean_lastfm_json(
+                source_path,
+                output_path,
+                progress_callback=progress_messages.append
+            )
 
             cleaned = json.loads(output_path.read_text(encoding="utf-8"))
             self.assertEqual(count, 2)
+            self.assertEqual(progress_messages[0], "Loading Last.fm JSON...")
+            self.assertIn("Cleaning tracks: 2 / 2", progress_messages)
+            self.assertEqual(progress_messages[-1], "Saving cleaned JSON...")
             self.assertEqual(
                 cleaned,
                 [
