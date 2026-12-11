@@ -4,7 +4,7 @@ I have zero programming experience. I only have basic system administration / he
 
 # Lastfm2foobar: import your scrobbles history to foobar2000 'Play Count' column
 
-Import your complete Last.fm scrobbling history (JSON file acquired with the help of ghan64's Exporter tool) into foobar2000 Playback Statistics using XML export/import. The scrobbles will be displayed in the "Play Count" column. You can also add your custom scrobbles if you only need to wait for the full export.
+Import your complete Last.fm scrobbling history (JSON file acquired with the help of ghan64's Exporter tool) into foobar2000 Playback Statistics using XML export/import. The scrobbles will be displayed in the "Play Count" column. You can also add your custom scrobbles if you only need several and don't want to wait for the full export.
 
 ---
 
