@@ -1,14 +1,11 @@
 # -*- mode: python ; coding: utf-8 -*-
 
-from pathlib import Path
-
-icon_path = str(Path(SPECPATH) / 'Lastfm2Foobar.ico')
 
 a = Analysis(
     ['Lastfm2Foobar.py'],
     pathex=[],
     binaries=[],
-    datas=[(icon_path, '.')],
+    datas=[('Lastfm2Foobar.ico', '.')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
@@ -33,10 +30,10 @@ exe = EXE(
     upx_exclude=[],
     runtime_tmpdir=None,
     console=False,
-    icon=icon_path,
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    icon=['E:/YandexDisk/GitHub/lastfm2foobar/Lastfm2Foobar.ico'],
 )
