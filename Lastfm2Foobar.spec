@@ -1,4 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
+#  python -m PyInstaller --onefile --windowed Lastfm2Foobar.py --icon=E:\YandexDisk\GitHub\lastfm2foobar\Lastfm2Foobar.ico --add-data "Lastfm2Foobar.ico;."
 
 
 a = Analysis(
