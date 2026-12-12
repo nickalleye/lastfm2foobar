@@ -270,7 +270,13 @@ root = tk.Tk()
 root.title(
     f"Last.fm → foobar2000 v{APP_VERSION}"
 )
-root.iconbitmap(application_resource_path("Lastfm2Foobar.ico"))
+try:
+    root.iconbitmap(
+        application_resource_path("Lastfm2Foobar.ico")
+    )
+except Exception:
+    pass
+
 root.geometry("900x800")
 root.minsize(800, 550)
 
