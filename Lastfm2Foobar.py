@@ -1,3 +1,7 @@
+# Lastfm2Foobar
+# Version: 1.3.2
+APP_VERSION = "1.3.2"
+
 import sys
 import os
 from pathlib import Path
@@ -17,6 +21,15 @@ def application_directory():
     if getattr(sys, "frozen", False):
         return os.path.dirname(sys.executable)
     return os.path.dirname(os.path.abspath(__file__))
+
+
+def application_resource_path(filename):
+    resource_directory = getattr(
+        sys,
+        "_MEIPASS",
+        os.path.dirname(os.path.abspath(__file__))
+    )
+    return os.path.join(resource_directory, filename)
 
 
 def browse_for_file(variable, title, filetypes):
@@ -254,7 +267,10 @@ def add_pasted_scrobbles():
 
 root = tk.Tk()
 
-root.title("Last.fm → foobar2000")
+root.title(
+    f"Last.fm → foobar2000 Playback Statistics Import v{APP_VERSION}"
+)
+root.iconbitmap(application_resource_path("Lastfm2Foobar.ico"))
 root.geometry("900x800")
 root.minsize(800, 550)
 
