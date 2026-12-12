@@ -294,7 +294,9 @@ class CustomScrobbleTests(unittest.TestCase):
 
             source_path.write_text('[{"track": []}]\n', encoding="utf-8")
             library_path.write_text(
-                f"{track_path}|Warlord|Warlord|Devil Drink\n",
+                f"{track_path}|Warlord|Warlord|Devil Drink\n"
+                r"C:\Music\Other\Unmatched.flac|Other|Album|Unmatched"
+                "\n",
                 encoding="utf-8"
             )
             playback_path.write_text(
@@ -311,25 +313,57 @@ class CustomScrobbleTests(unittest.TestCase):
                 "\tWarlord\n\n"
                 "Buy\n\n"
                 "More\n"
-                "\t8 minutes ago",
+                "\t8 minutes ago\n\n"
+                "Warlord\n\n"
+                "Love this track\n"
+                "\tDevil Drink\n"
+                "\tWarlord\n\n"
+                "Buy\n\n"
+                "More\n"
+                "\t2 hours ago",
                 now=now
             )
 
+            application_log = []
             result = convert(
                 lastfm_path=custom_path,
                 library_path=library_path,
-                playback_path=playback_path
+                playback_path=playback_path,
+                progress_callback=application_log.append
             )
 
             output_xml = Path(result["output"]).read_text(encoding="utf-8")
-            change_log = Path(result["changes_log"]).read_text(
+            run_log_path = Path(result["log"])
+            run_log = run_log_path.read_text(
                 encoding="utf-8"
             )
             self.assertEqual(result["updated"], 1)
+            self.assertEqual(result["unmatched"], 1)
             self.assertEqual(result["changes"], 1)
-            self.assertIn('Count="1"', output_xml)
-            self.assertIn("Devil Drink", change_log)
-            self.assertIn("now 1", change_log)
+            self.assertIn('Count="2"', output_xml)
+            self.assertIn("Devil Drink", run_log)
+            self.assertIn("now 2", run_log)
+            self.assertIn("Unmatched library tracks:\n\nOther | Album | Unmatched", run_log)
+            self.assertIn("Latest scrobble (chronological):", run_log)
+            self.assertIn("Devil Drink (Warlord)", run_log)
+            self.assertIn("2026-12-12 14:52:00 UTC", run_log)
+            self.assertIn(
+                "1 - Warlord - Devil Drink (Warlord) was 0, now 2",
+                application_log
+            )
+            self.assertIn("Latest scrobble (chronological):", application_log)
+            self.assertTrue(any(
+                "2026-12-12 14:52:00 UTC" in line
+                for line in application_log
+            ))
+            self.assertRegex(
+                run_log_path.name,
+                r"^playback_statistics_log_\d{8}_\d{6}\.txt$"
+            )
+            self.assertFalse((directory_path / "unmatched.txt").exists())
+            self.assertFalse(
+                (directory_path / "playback_statistics_changes.txt").exists()
+            )
 
     def test_legacy_albumless_scrobbles_match_unique_library_album(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -373,13 +407,13 @@ class CustomScrobbleTests(unittest.TestCase):
             )
 
             output_xml = Path(result["output"]).read_text(encoding="utf-8")
-            change_log = Path(result["changes_log"]).read_text(
+            run_log = Path(result["log"]).read_text(
                 encoding="utf-8"
             )
             self.assertEqual(result["updated"], 1)
             self.assertEqual(result["changes"], 1)
             self.assertIn('Count="2"', output_xml)
-            self.assertIn("now 2", change_log)
+            self.assertIn("now 2", run_log)
 
     def test_rejects_text_without_a_supported_scrobble(self):
         with self.assertRaisesRegex(ValueError, "No scrobbles found"):
