@@ -10,6 +10,7 @@ Import your complete Last.fm scrobbling history (JSON file acquired with the hel
 
 # Requirements
 
+- modern Windows OS
 - foobar2000
 - Playback Statistics component - https://www.foobar2000.org/components/view/foo_playcount
 - Play Count column enabled in foobar2000 playlist window
