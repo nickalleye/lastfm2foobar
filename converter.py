@@ -534,8 +534,10 @@ def convert(
     library_path = Path(library_path) if library_path else base_dir / LIBRARY_TXT
     playback_path = Path(playback_path) if playback_path else base_dir / PLAYBACK_XML
     output_path = playback_path.parent / OUTPUT_XML
-    unmatched_path = playback_path.parent / "unmatched.txt"
-    changes_log_path = playback_path.parent / "playback_statistics_changes.txt"
+    log_timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    log_path = playback_path.parent / (
+        f"playback_statistics_log_{log_timestamp}.txt"
+    )
 
     log("Loading Last.fm JSON...")
 
@@ -557,6 +559,7 @@ def convert(
     })
 
     processed_scrobbles = 0
+    latest_scrobble = None
 
     for track in all_tracks:
         try:
@@ -585,6 +588,16 @@ def convert(
                 )
 
             uts = int(track["date"]["uts"])
+            if (
+                latest_scrobble is None
+                or uts > latest_scrobble["timestamp"]
+            ):
+                latest_scrobble = {
+                    "timestamp": uts,
+                    "artist": artist,
+                    "album": album,
+                    "title": title,
+                }
             key = make_key(artist, album, title)
             stats[key]["count"] += 1
 
@@ -785,32 +798,71 @@ def convert(
     with output_path.open("w", encoding="utf-8", newline="") as f:
         f.write(xml)
 
-    with unmatched_path.open("w", encoding="utf-8") as f:
-        for item in unmatched_library_tracks:
-            f.write(item + "\n")
+    changes_section = [
+        "Play count changes compared with "
+        f"{playback_path.name}:",
+        "",
+    ]
+    changes_section.extend(
+        count_changes or ["No play count changes found."]
+    )
 
-    with changes_log_path.open("w", encoding="utf-8") as f:
-        f.write(
-            "Play count changes compared with "
-            f"{playback_path.name}:\n\n"
+    unmatched_section = [
+        "Unmatched library tracks:",
+        "",
+    ]
+    unmatched_section.extend(
+        unmatched_library_tracks or ["No unmatched library tracks."]
+    )
+
+    latest_section = ["Latest scrobble (chronological):", ""]
+    if latest_scrobble is None:
+        latest_section.append("No dated scrobbles found.")
+    else:
+        latest_track = " - ".join(
+            value for value in (
+                latest_scrobble["artist"],
+                latest_scrobble["title"]
+            ) if value
         )
-        if count_changes:
-            f.write("\n".join(count_changes) + "\n")
-        else:
-            f.write("No play count changes found.\n")
+        if latest_scrobble["album"]:
+            latest_track += f" ({latest_scrobble['album']})"
+        latest_section.append(
+            f"{latest_track} at "
+            f"{unix_to_friendly(latest_scrobble['timestamp'])} UTC"
+        )
+
+    separator = "=" * 72
+    log_sections = (
+        changes_section,
+        unmatched_section,
+        latest_section,
+    )
+    with log_path.open("w", encoding="utf-8", newline="") as f:
+        f.write(
+            f"Last.fm playback statistics log - "
+            f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n\n"
+        )
+        for index, section in enumerate(log_sections):
+            if index:
+                f.write(f"\n{separator}\n\n")
+            f.write("\n".join(section) + "\n")
+
+    for section in (changes_section, latest_section):
+        for line in section:
+            log(line)
 
     log("Updated:", updated)
     log("No scrobbles found:", len(unmatched_library_tracks))
     log("Created:", OUTPUT_XML)
-    log("Created: unmatched.txt")
-    log("Created:", changes_log_path.name)
+    log("Created log:", log_path.name)
 
     return {
         "updated": updated,
         "unmatched": len(unmatched_library_tracks),
         "output": str(output_path),
         "changes": len(count_changes),
-        "changes_log": str(changes_log_path),
+        "log": str(log_path),
     }
 
 
