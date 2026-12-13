@@ -28,7 +28,7 @@ With lastfm2foobar, you can convert this file to the format that foobar2000 unde
 
 This workflow takes:
 
-- a full Last.fm scrobble export (`lastfm.json`)
+- a full Last.fm scrobble export (`recenttracks-<user>-<***>.json`)
 - a foobar2000 library export (`library.txt`)
 - a Playback Statistics export (`playback_statistics.xml`)
 
