@@ -53,7 +53,9 @@ based on your complete Last.fm listening history.
 
 # Step 2. Export Your foobar2000 Library
 
-This has to be done every time there is some change to your library and / or folder structure. Create a playlist containing your entire library.
+This has to be done every time there is some change to your library and / or folder structure. 
+
+Create a playlist containing your entire library.
 
 Then:
 
