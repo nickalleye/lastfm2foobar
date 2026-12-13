@@ -134,6 +134,53 @@ def _parse_scrobble_time(value, now_local):
             ).astimezone()
         except ValueError:
             pass
+    # Dates without a year, e.g. "12 Dec 2:03am" or "Dec 12 2:03am"
+    month_names_short = {
+        "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
+        "jul": 7, "aug": 8, "sep": 9, "sept": 9, "oct": 10,
+        "nov": 11, "dec": 12,
+        "january": 1, "february": 2, "march": 3, "april": 4,
+        "june": 6, "july": 7, "august": 8, "september": 9,
+        "october": 10, "november": 11, "december": 12,
+    }
+    no_year = re.fullmatch(
+        r"(\d{1,2})\s+([a-z]+),?\s+(\d{1,2}):(\d{2})\s*(am|pm)?",
+        folded
+    )
+    if no_year is None:
+        no_year = re.fullmatch(
+            r"([a-z]+)\s+(\d{1,2}),?\s+(\d{1,2}):(\d{2})\s*(am|pm)?",
+            folded
+        )
+        if no_year is not None:
+            month_name, day, hour, minute, ampm = no_year.groups()
+        else:
+            month_name = None
+    else:
+        day, month_name, hour, minute, ampm = no_year.groups()
+
+    if month_name is not None:
+        month = month_names_short.get(month_name)
+        if month is not None:
+            hour_int = int(hour)
+            if ampm == "pm" and hour_int != 12:
+                hour_int += 12
+            elif ampm == "am" and hour_int == 12:
+                hour_int = 0
+            try:
+                candidate = now_local.replace(
+                    month=month,
+                    day=int(day),
+                    hour=hour_int,
+                    minute=int(minute),
+                    second=0,
+                    microsecond=0,
+                )
+                if candidate > now_local:
+                    candidate = candidate.replace(year=candidate.year - 1)
+                return candidate
+            except ValueError:
+                pass
 
     return None
 
@@ -189,6 +236,27 @@ def parse_custom_scrobbles(text, now=None):
     now_local = (now or datetime.now().astimezone()).astimezone()
 
     parsed_tracks = []
+    seen_relative = {}
+
+    def parse_time_with_dedup(value):
+        ts = _parse_scrobble_time(value, now_local)
+        if ts is None:
+            return None
+        stripped = value.strip().strip("[]()").casefold()
+        is_relative = bool(re.fullmatch(
+            r"(a|an|\d+)\s+(seconds?|minutes?|hours?|days?)\s+ago",
+            stripped
+        )) or stripped in {
+            "now", "just now",
+            "less than a minute ago", "a few seconds ago",
+        }
+        if not is_relative:
+            return ts
+        count = seen_relative.get(stripped, 0)
+        seen_relative[stripped] = count + 1
+        if count:
+            ts = ts - timedelta(minutes=count)
+        return ts
 
     def make_track(fields, timestamp, prefer_last_fields=False):
         values = [
@@ -220,16 +288,16 @@ def parse_custom_scrobbles(text, now=None):
             )
 
         utc_timestamp = int(timestamp.timestamp())
-        utc_time = datetime.fromtimestamp(utc_timestamp, UTC)
+        local_time = timestamp.astimezone()
         track = {
             "artist": {"#text": artist},
             "name": title,
             "date": {
                 "uts": str(utc_timestamp),
                 "#text": (
-                    f"{utc_time.day:02d} "
-                    f"{LASTFM_MONTH_ABBREVIATIONS[utc_time.month - 1]} "
-                    f"{utc_time.year}, {utc_time:%H:%M}"
+                    f"{local_time.day:02d} "
+                    f"{LASTFM_MONTH_ABBREVIATIONS[local_time.month - 1]} "
+                    f"{local_time.year}, {local_time:%H:%M}"
                 ),
             }
         }
@@ -247,7 +315,7 @@ def parse_custom_scrobbles(text, now=None):
         timestamp = None
         fields = []
         for value in block:
-            parsed_time = _parse_scrobble_time(value, now_local)
+            parsed_time = parse_time_with_dedup(value)
             if parsed_time is not None:
                 timestamp = parsed_time
             else:
@@ -288,7 +356,7 @@ def parse_custom_scrobbles(text, now=None):
 
         row_fields = re.split(r"\t+|\s*\|\s*", line)
         row_times = [
-            (index, _parse_scrobble_time(field, now_local))
+            (index, parse_time_with_dedup(field))
             for index, field in enumerate(row_fields)
         ]
         timestamp_fields = [
@@ -305,13 +373,13 @@ def parse_custom_scrobbles(text, now=None):
             )
             continue
 
-        timestamp = _parse_scrobble_time(line, now_local)
+        timestamp = parse_time_with_dedup(line)
         if timestamp is not None:
-            if any(_parse_scrobble_time(value, now_local) for value in block):
+            if any(parse_time_with_dedup(value) for value in block):
                 flush_block()
             block.append(line)
             if len(block) > 1 and not any(
-                _parse_scrobble_time(value, now_local)
+                parse_time_with_dedup(value)
                 for value in block[:-1]
             ):
                 flush_block()
@@ -331,8 +399,8 @@ def parse_custom_scrobbles(text, now=None):
 def append_custom_scrobbles(input_path, output_path, text, now=None):
     input_path = Path(input_path)
     output_path = Path(output_path)
-    if input_path.resolve() == output_path.resolve():
-        raise ValueError("Choose a different output file to keep the original.")
+    # if input_path.resolve() == output_path.resolve():
+    #    raise ValueError("Choose a different output file to keep the original.")
 
     tracks = parse_custom_scrobbles(text, now=now)
     with input_path.open("r", encoding="utf-8", newline="") as source:
@@ -352,7 +420,7 @@ def append_custom_scrobbles(input_path, output_path, text, now=None):
     if destination_group is None:
         raise ValueError("The JSON does not contain a Last.fm track list.")
 
-    destination_group["track"].extend(tracks)
+    destination_group["track"][:0] = tracks
     with output_path.open("w", encoding="utf-8", newline="") as destination:
         indentations = [
             line[:len(line) - len(line.lstrip(" \t"))]
@@ -816,27 +884,34 @@ def convert(
     )
 
     latest_section = ["Latest scrobble (chronological):", ""]
-    if latest_scrobble is None:
+    latest_track_info = next(
+        (
+            t for t in all_tracks
+            if isinstance(t, dict)
+            and t.get("date")
+            and t.get("name")
+        ),
+        None
+    )
+    if latest_track_info is None:
         latest_section.append("No dated scrobbles found.")
     else:
+        artist = latest_track_info.get("artist", {}).get("#text", "")
+        title = latest_track_info.get("name", "")
+        album = latest_track_info.get("album", {}).get("#text", "")
+        date_text = latest_track_info["date"].get("#text", "")
         latest_track = " - ".join(
-            value for value in (
-                latest_scrobble["artist"],
-                latest_scrobble["title"]
-            ) if value
+            value for value in (artist, title) if value
         )
-        if latest_scrobble["album"]:
-            latest_track += f" ({latest_scrobble['album']})"
-        latest_section.append(
-            f"{latest_track} at "
-            f"{unix_to_friendly(latest_scrobble['timestamp'])} UTC"
-        )
+        if album:
+            latest_track += f" ({album})"
+        latest_section.append(f"{latest_track} at {date_text}")
 
     separator = "=" * 72
     log_sections = (
+        latest_section,
         changes_section,
         unmatched_section,
-        latest_section,
     )
     with log_path.open("w", encoding="utf-8", newline="") as f:
         f.write(

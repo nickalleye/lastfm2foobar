@@ -1,6 +1,6 @@
 # Lastfm2Foobar
-# Version: 1.3.2
-APP_VERSION = "1.3.2"
+# Version: 1.4.0
+APP_VERSION = "1.4.0"
 
 import sys
 import os
@@ -41,9 +41,40 @@ def browse_for_file(variable, title, filetypes):
         variable.set(os.path.normpath(path))
 
 
-def copy_selected_text(event):
-    event.widget.event_generate("<<Copy>>")
-    return "break"
+def handle_ctrl_keys(event):
+    if event.state & 0x4:
+        if event.keycode == 67:      # physical C
+            event.widget.event_generate("<<Copy>>")
+            return "break"
+        elif event.keycode == 86:    # physical V
+            event.widget.event_generate("<<Paste>>")
+            return "break"
+
+
+def show_context_menu(event):
+    widget = event.widget
+    menu = tk.Menu(widget, tearoff=0)
+    menu.add_command(
+        label="Cut",
+        command=lambda: widget.event_generate("<<Cut>>")
+    )
+    menu.add_command(
+        label="Copy",
+        command=lambda: widget.event_generate("<<Copy>>")
+    )
+    menu.add_command(
+        label="Paste",
+        command=lambda: widget.event_generate("<<Paste>>")
+    )
+    menu.add_separator()
+    menu.add_command(
+        label="Select All",
+        command=lambda: widget.event_generate("<<SelectAll>>")
+    )
+    try:
+        menu.tk_popup(event.x_root, event.y_root)
+    finally:
+        menu.grab_release()
 
 
 def convert():
@@ -74,6 +105,7 @@ def convert():
     output_box.insert(tk.END, "Starting conversion...\n\n")
     convert_button.config(state=tk.DISABLED)
     clean_button.config(state=tk.DISABLED)
+    add_button.config(state=tk.DISABLED)
     ok_button.config(state=tk.DISABLED)
 
     messages = Queue()
@@ -121,6 +153,7 @@ def convert():
                         )
                     convert_button.config(state=tk.NORMAL)
                     clean_button.config(state=tk.NORMAL)
+                    add_button.config(state=tk.NORMAL)
                     ok_button.config(state=tk.NORMAL)
                     output_box.see(tk.END)
                     return
@@ -153,6 +186,7 @@ def clean_json():
     output_box.insert(tk.END, "Starting JSON cleanup...\n\n")
     convert_button.config(state=tk.DISABLED)
     clean_button.config(state=tk.DISABLED)
+    add_button.config(state=tk.DISABLED)
     ok_button.config(state=tk.DISABLED)
 
     messages = Queue()
@@ -209,6 +243,7 @@ def clean_json():
                         )
                     convert_button.config(state=tk.NORMAL)
                     clean_button.config(state=tk.NORMAL)
+                    add_button.config(state=tk.NORMAL)
                     ok_button.config(state=tk.NORMAL)
                     output_box.see(tk.END)
                     return
@@ -235,34 +270,38 @@ def add_pasted_scrobbles():
         return
 
     source_path = Path(source_path)
-    output_path = source_path.with_name(
-        f"{source_path.stem}_custom{source_path.suffix}"
-    )
-    if output_path.exists() and not messagebox.askyesno(
-        "Replace custom JSON?",
-        f"{output_path.name} already exists. Replace it?"
+    if not messagebox.askyesno(
+        "Overwrite cleaned JSON?",
+        f"This will overwrite {source_path.name} with the new scrobbles "
+        "added. Continue?"
     ):
         return
 
     try:
         track_count = append_custom_scrobbles(
             source_path,
-            output_path,
+            source_path,
             pasted_text
         )
     except (OSError, ValueError) as error:
         custom_status.config(text=f"Could not add scrobbles:\n{error}")
         return
 
-    normalized_output_path = os.path.normpath(str(output_path))
+    normalized_output_path = os.path.normpath(str(source_path))
     lastfm_path.set(normalized_output_path)
     custom_status.config(
         text=(
             f"Added {track_count:,} scrobbles.\n"
-            f"Saved as: {normalized_output_path}\n"
-            "The custom JSON is now selected in the Convert tab."
+            f"Updated: {normalized_output_path}"
         )
     )
+
+
+def toggle_custom_panel():
+    if custom_panel.winfo_ismapped():
+        custom_panel.pack_forget()
+    else:
+        custom_panel.pack(fill="both", expand=True, pady=(8, 0), before=output_frame)
 
 
 root = tk.Tk()
@@ -291,16 +330,11 @@ title_label = tk.Label(
 
 title_label.pack(pady=(0, 15))
 
-notebook = ttk.Notebook(frame)
-notebook.pack(fill="both", expand=True)
-
-conversion_tab = tk.Frame(notebook, padx=10, pady=10)
-custom_tab = tk.Frame(notebook, padx=10, pady=10)
-notebook.add(conversion_tab, text="Convert")
-notebook.add(custom_tab, text="Add recent scrobbles")
+main_frame = tk.Frame(frame)
+main_frame.pack(fill="both", expand=True)
 
 instructions = tk.Label(
-    conversion_tab,
+    main_frame,
     justify="left",
     text=(
         "Choose the three input files with Browse, then click Convert. "
@@ -330,7 +364,7 @@ playback_path = tk.StringVar(
     )
 )
 
-files_frame = tk.Frame(conversion_tab)
+files_frame = tk.Frame(main_frame)
 files_frame.pack(fill="x", pady=(12, 4))
 
 file_rows = (
@@ -349,7 +383,8 @@ for row, (label, variable, title, types) in enumerate(file_rows):
         row=row, column=0, sticky="w", padx=(0, 8), pady=3
     )
     path_entry = tk.Entry(files_frame, textvariable=variable)
-    path_entry.bind("<Control-c>", copy_selected_text)
+    path_entry.bind("<Key>", handle_ctrl_keys)
+    path_entry.bind("<Button-3>", show_context_menu)
     path_entry.grid(
         row=row, column=1, sticky="ew", pady=3
     )
@@ -362,7 +397,7 @@ for row, (label, variable, title, types) in enumerate(file_rows):
 
 files_frame.grid_columnconfigure(1, weight=1)
 
-buttons_frame = tk.Frame(conversion_tab)
+buttons_frame = tk.Frame(main_frame)
 buttons_frame.pack(pady=15)
 
 clean_button = tk.Button(
@@ -373,6 +408,15 @@ clean_button = tk.Button(
     width=20
 )
 clean_button.pack(side="left", padx=5)
+
+add_button = tk.Button(
+    buttons_frame,
+    text="Add recent scrobbles",
+    command=toggle_custom_panel,
+    height=2,
+    width=20
+)
+add_button.pack(side="left", padx=5)
 
 convert_button = tk.Button(
     buttons_frame,
@@ -393,7 +437,7 @@ ok_button = tk.Button(
 )
 ok_button.pack(side="left", padx=5)
 
-output_frame = tk.Frame(conversion_tab)
+output_frame = tk.Frame(main_frame)
 output_frame.pack(fill="both", expand=True)
 
 output_scrollbar = tk.Scrollbar(
@@ -407,7 +451,8 @@ output_box = tk.Text(
     height=18,
     yscrollcommand=output_scrollbar.set
 )
-output_box.bind("<Control-c>", copy_selected_text)
+output_box.bind("<Key>", handle_ctrl_keys)
+output_box.bind("<Button-3>", show_context_menu)
 
 output_scrollbar.config(command=output_box.yview)
 output_scrollbar.pack(side="right", fill="y")
@@ -418,10 +463,14 @@ output_box.insert(
     "Ready.\n"
 )
 
+custom_panel = tk.Frame(main_frame)
+# hidden by default — shown/hidden by the "Add recent scrobbles" button
+
 custom_instructions = tk.Label(
-    custom_tab,
+    custom_panel,
     justify="left",
     anchor="w",
+    wraplength=850,
     text=(
         "Paste text copied from Last.fm, including a Markdown table or "
         "plain-text list, or use either format below:\n"
@@ -435,22 +484,24 @@ custom_instructions = tk.Label(
 )
 custom_instructions.pack(fill="x", pady=(0, 8))
 
-custom_text_frame = tk.Frame(custom_tab)
+custom_text_frame = tk.Frame(custom_panel)
 custom_text_frame.pack(fill="both", expand=True)
 
 custom_scrollbar = tk.Scrollbar(custom_text_frame, orient="vertical")
 custom_input_box = tk.Text(
     custom_text_frame,
     wrap="word",
+    height=12,
     yscrollcommand=custom_scrollbar.set
 )
-custom_input_box.bind("<Control-c>", copy_selected_text)
+custom_input_box.bind("<Key>", handle_ctrl_keys)
+custom_input_box.bind("<Button-3>", show_context_menu)
 custom_scrollbar.config(command=custom_input_box.yview)
 custom_scrollbar.pack(side="right", fill="y")
 custom_input_box.pack(side="left", fill="both", expand=True)
 
 custom_action_button = tk.Button(
-    custom_tab,
+    custom_panel,
     text="Clean and add to JSON",
     command=add_pasted_scrobbles,
     height=2
@@ -458,7 +509,7 @@ custom_action_button = tk.Button(
 custom_action_button.pack(pady=(10, 5))
 
 custom_status = tk.Label(
-    custom_tab,
+    custom_panel,
     justify="left",
     anchor="w",
     wraplength=850
