@@ -268,9 +268,15 @@ def add_pasted_scrobbles():
 root = tk.Tk()
 
 root.title(
-    f"Last.fm → foobar2000 Playback Statistics Import v{APP_VERSION}"
+    f"Last.fm → foobar2000 v{APP_VERSION}"
 )
-root.iconbitmap(application_resource_path("Lastfm2Foobar.ico"))
+try:
+    root.iconbitmap(
+        application_resource_path("Lastfm2Foobar.ico")
+    )
+except Exception:
+    pass
+
 root.geometry("900x800")
 root.minsize(800, 550)
 
@@ -279,7 +285,7 @@ frame.pack(fill="both", expand=True)
 
 title_label = tk.Label(
     frame,
-    text="Last.fm → foobar2000 Playback Statistics Import",
+    text="Last.fm → foobar2000",
     font=("Segoe UI", 12, "bold")
 )
 
