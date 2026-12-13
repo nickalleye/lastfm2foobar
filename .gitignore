@@ -12,7 +12,7 @@ __pycache__/
 *.pyc
 
 # Personal data
-lastfm.json
+lastfm_clean.json
 library.txt
 playback_statistics.xml
 playback_statistics_import.xml
