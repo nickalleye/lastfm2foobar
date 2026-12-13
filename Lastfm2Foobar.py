@@ -1,12 +1,15 @@
 # Lastfm2Foobar
-# Version: 1.4.0
-APP_VERSION = "1.4.0"
+# Version: 1.4.1
+APP_VERSION = "1.4.1"
 
 import sys
 import os
+import re
+import html
 from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
+from datetime import datetime
 from queue import Empty, Queue
 from threading import Thread
 
@@ -19,7 +22,7 @@ from converter import (
 
 def application_directory():
     if getattr(sys, "frozen", False):
-        return os.path.dirname(sys.executable)
+        return os.path.dirname(os.path.abspath(sys.executable))
     return os.path.dirname(os.path.abspath(__file__))
 
 
@@ -297,10 +300,82 @@ def add_pasted_scrobbles():
     )
 
 
+def get_latest_xml_entry(xml_path):
+    if not xml_path or not os.path.isfile(xml_path):
+        return "No Playback Statistics XML selected."
+
+    try:
+        with open(xml_path, "r", encoding="utf-8", errors="ignore") as f:
+            xml_text = f.read()
+
+        # Find all entries and capture attributes and paths
+        entries = re.findall(
+            r'<Entry\s+([^>]*?)>\s*<Item Path="([^"]+)"></Item>',
+            xml_text,
+            flags=re.DOTALL
+        )
+        if not entries:
+            return "No entries found in the XML."
+
+        latest_time = 0
+        latest_path = None
+
+        for attrs, path in entries:
+            # Look for LastPlayed, fallback to FirstPlayed
+            time_match = re.search(r'LastPlayed="(\d+)"', attrs)
+            if not time_match:
+                time_match = re.search(r'FirstPlayed="(\d+)"', attrs)
+
+            if time_match:
+                filetime = int(time_match.group(1))
+                # Convert Windows FILETIME to Unix timestamp
+                unix_ts = (filetime // 10000000) - 11644473600
+
+                if unix_ts > latest_time:
+                    latest_time = unix_ts
+                    latest_path = path
+
+        if not latest_path:
+            return "No played tracks found in the XML."
+
+        # Format local time from the Unix timestamp
+        local_dt = datetime.fromtimestamp(latest_time)
+        friendly_time = local_dt.strftime("%Y-%m-%d %H:%M:%S")
+
+        # Extract filename from the path and decode XML entities (e.g., &apos;)
+        raw_name = os.path.basename(latest_path)
+        track_name = html.unescape(os.path.splitext(raw_name)[0])
+
+        return f"Latest entry: {track_name} | {friendly_time}"
+
+    except Exception as e:
+        return f"Error reading XML: {e}"
+
+
 def toggle_custom_panel():
     if custom_panel.winfo_ismapped():
         custom_panel.pack_forget()
     else:
+        # Get the latest scrobble info from the selected XML
+        xml_path = playback_path.get().strip()
+        latest_info_text = get_latest_xml_entry(xml_path)
+
+        # Update the instruction label dynamically
+        custom_instructions.config(
+            text=(
+                f"{latest_info_text}\n\n"
+                "Paste text copied from Last.fm, including a Markdown table or "
+                "plain-text list, or use either format below:\n"
+                "• One row: track title | artist | optional album | played-at time "
+                "(tab-separated rows work too).\n"
+                "• One block per scrobble: track title, artist, optional album, then "
+                "played-at time on separate lines.\n"
+                "Timestamps can be Last.fm dates, ISO dates, or relative times such "
+                "as “5 minutes ago”. Relative times use your current local time."
+            )
+        )
+
+        # Show the panel
         custom_panel.pack(fill="both", expand=True, pady=(8, 0), before=output_frame)
 
 
@@ -316,7 +391,7 @@ try:
 except Exception:
     pass
 
-root.geometry("900x800")
+root.geometry("900x850")
 root.minsize(800, 550)
 
 frame = tk.Frame(root, padx=10, pady=10)
