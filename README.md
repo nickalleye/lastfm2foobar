@@ -6,18 +6,21 @@ I have zero programming experience. I only have basic system administration / he
 
 # Lastfm2foobar: import your scrobbles history to foobar2000 'Play Count' column
 
-Import your complete Last.fm scrobbling history (JSON file acquired with the help of ghan64's Exporter tool) into foobar2000 Playback Statistics using XML export/import. The scrobbles will be displayed in the "Play Count" column. You can also add your custom scrobbles if you only need several and don't want to wait for the full export.
+Last.fm has recently limited API keys to PRO subscribers, thus murdering countless apps, plugins and components. Thankfully, the great ghan64 - last.fm user - has both the PRO subscription and the glorious web-app, allowing you to export your entire scrobble history into a .json file.
+
+With lastfm2foobar, you can convert this file to the format that foobar2000 understands. The scrobbles will be displayed in the "Play Count" column. You can also add your custom scrobbles if you only need several and don't want to wait for the full export. After the initial process is complete, you can manually manage your local scrobbles database both with this app and with common text editors like notepad++. 
 
 ---
 
 # Requirements
 
-- modern Windows OS
+- modern Windows 
 - foobar2000
 - Playback Statistics component - https://www.foobar2000.org/components/view/foo_playcount
 - Play Count column enabled in foobar2000 playlist window
 - Text Tools component - https://www.foobar2000.org/components/view/foo_texttools
-- Access to https://lastfm.ghan.nl/export/ (cheers to https://www.last.fm/user/ghan64) 
+- Access to https://lastfm.ghan.nl/export/ (cheers to https://www.last.fm/user/ghan64)
+- Linux support is limited (check README_Linux.md)
 
 ---
 
@@ -45,15 +48,17 @@ based on your complete Last.fm listening history.
 ---
 ## ⚠️It is strongly recommended to not scrobble any music until the process is finished⚠️
 
+---
 # Step 1. Export Your Last.fm History
 
 - Open https://lastfm.ghan.nl/export/ and export your complete listening history as JSON. Could take a while and multiple attempts. 
 - The export will be automatically generated and saved in your download folder.
+- Make sure you have both foobar2000 components required for this app to work.
 ---
 
 # Step 2. Export Your foobar2000 Library
 
-This has to be done every time there is some change to your library and / or folder structure. 
+This step has to be done every time there is some change to your library and / or folder structure.
 
 Create a playlist containing your entire library.
 
@@ -72,7 +77,7 @@ Use the following formatting string (in a Track Pattern field):
 ```text
 %path%|%artist%|%album%|%title%|%date%
 ```
-Save the output anywhere as a text file. 
+Save the output anywhere as a `library.txt` file. 
 
 ---
 
@@ -98,7 +103,8 @@ Save the file anywhere. Creating a backup copy is strongly recommended:
 - Download the archive from the releases page - https://github.com/nickalleye/lastfm2foobar/releases and extract Lastfm2Foobar.exe to a desired folder.  
 - For convenience, you can move the files from the first 3 steps into the folder with lastfm2foobar.exe.
 - Run `Lastfm2Foobar.exe`. Use **Browse...** to select the Last.fm JSON export,
-the foobar2000 library text export, and the Playback Statistics XML export.
+the foobar2000 library text export, and the Playback Statistics XML export. 
+- If `library.txt` and `playback_statistics.xml` are already in the same folder as the app, you don't have to `Browse...` for these 2. 
 - If you want a smaller, editable export, select the original JSON and
 click **JSON Cleanup**. Choose a separate output file; the original is left
 unchanged. The cleaned file keeps artist, album, track name, and date fields
