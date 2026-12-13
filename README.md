@@ -30,8 +30,7 @@ This workflow takes:
 and generates:
 
 - `playback_statistics_import.xml` for importing into foobar2000
-- `playback_statistics_changes.txt`, a readable report of changed play counts
-- `unmatched.txt`, listing library tracks with no Last.fm scrobbles
+- `playback_statistics_log_XXXX.txt`, a readable report of featuring latest processed track, changed play counts, and the list of scrobbles not present in your library 
 
 The import XML restores:
 
@@ -51,7 +50,7 @@ based on your complete Last.fm listening history.
 
 # Step 2. Export Your foobar2000 Library
 
-Create a playlist containing your entire library.
+This has to be done every time there is some change to your library and / or folder structure. Create a playlist containing your entire library.
 
 Then:
 
@@ -100,19 +99,15 @@ used by the converter, and removes image links and other Last.fm metadata.
 You can edit it or add tracks in the same JSON format, then select that file
 for conversion.
 - Press `Convert`
-- The generated `playback_statistics_import.xml` and `unmatched.txt` are saved
+- The generated `playback_statistics_import.xml` and `playback_statistics_log_XXXX.txt` are saved
 next to the selected Playback Statistics XML file.
-- `playback_statistics_changes.txt` lists each changed play count in a
-readable format, including the previous and new counts.
 
 To append recent scrobbles copied from Last.fm:
 ---
-- Open the **Add recent scrobbles** tab.
+- Click the **Add recent scrobbles** button.
 - Copy the desired tracks from https://www.last.fm/user/YOURUSERNAME/library and paste them into the window as a text. The most important values are `artist`, `track` and `played-at time`
 - Click **Clean and add to JSON**, choose
-the cleaned JSON to use as a base, and the app creates a sibling file ending
-in `_custom.json`. The base file remains unchanged, and the new custom file is
-selected automatically in the **Convert** tab.
+the *cleaned* JSON to use. This file is then selected automatically in the **Convert** tab.
 ---
 
 # Step 5.  Import Into foobar2000
