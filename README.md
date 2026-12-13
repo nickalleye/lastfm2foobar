@@ -43,11 +43,13 @@ The import XML restores:
 based on your complete Last.fm listening history.
 
 ---
+## ⚠️It is strongly recommended to not scrobble any music until the process is finished⚠️
 
+---
 # Step 1. Export Your Last.fm History
 
 - Open https://lastfm.ghan.nl/export/ and export your complete listening history as JSON. Could take a while and multiple attempts. 
-- The export will be automatically generated in saved in your download folder.
+- The export will be automatically generated and saved in your download folder.
 ---
 
 # Step 2. Export Your foobar2000 Library
@@ -75,6 +77,8 @@ Save the output anywhere as a text file.
 
 # Step 3. Export Playback Statistics
 
+For the results to be consistent, It is very important to export your playback statistics every time before conversion - if you know you have been listening to music with foobar2000.
+
 In foobar2000:
 
 ```text
@@ -91,15 +95,14 @@ Save the file anywhere. Creating a backup copy is strongly recommended:
 
 
 - Download the archive from the releases page - https://github.com/nickalleye/lastfm2foobar/releases and extract Lastfm2Foobar.exe to a desired folder.  
-- For convenience, you can move the files from the first 3 steps into the folder with lastfm2foobar.
+- For convenience, you can move the files from the first 3 steps into the folder with lastfm2foobar.exe.
 - Run `Lastfm2Foobar.exe`. Use **Browse...** to select the Last.fm JSON export,
 the foobar2000 library text export, and the Playback Statistics XML export.
-- If you want a smaller, editable export, select the JSON in Lastfm2Foobar and
+- If you want a smaller, editable export, select the original JSON and
 click **JSON Cleanup**. Choose a separate output file; the original is left
 unchanged. The cleaned file keeps artist, album, track name, and date fields
 used by the converter, and removes image links and other Last.fm metadata.
-You can edit it or add tracks in the same JSON format, then select that file
-for conversion.
+- You can keep this smaller file as your easily readable local last.fm database and edit it - both manually and with this app.
 - Press `Convert`
 - The generated `playback_statistics_import.xml` and `playback_statistics_log_XXXX.txt` are saved
 next to the selected Playback Statistics XML file.
@@ -107,9 +110,10 @@ next to the selected Playback Statistics XML file.
 To append recent scrobbles copied from Last.fm:
 ---
 - Click the **Add recent scrobbles** button.
-- Copy the desired tracks from https://www.last.fm/user/YOURUSERNAME/library and paste them into the window as a text. The most important values are `artist`, `track` and `played-at time`
+- Copy the desired tracks from https://www.last.fm/user/YOURUSERNAME/library and paste them into the window as a text. The most important values are `artist`, `track` and `timestamp`
 - Click **Clean and add to JSON**, choose
 the *cleaned* JSON to use. This file is then selected automatically in the **Convert** tab.
+- You can use this method later on if you don't want to start the exporting process all over again and keep your lastfm_clean.json file up to date. 
 ---
 
 # Step 5.  Import Into foobar2000
