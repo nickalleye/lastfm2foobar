@@ -14,7 +14,7 @@ With lastfm2foobar, you can convert this file to the format that foobar2000 unde
 
 # Requirements
 
-- modern Windows 
+- modern Windows OS
 - foobar2000
 - Playback Statistics component - https://www.foobar2000.org/components/view/foo_playcount
 - Play Count column enabled in foobar2000 playlist window
