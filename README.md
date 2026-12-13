@@ -1,6 +1,8 @@
 ## ⚠️DISCLAIMER - VIBECODE WARNING⚠️
 
-I have zero programming experience. I only have basic system administration / helpdesk / tool support skills. This code was created by Microsoft Copilot with my prompts. I merely tested it and suggested improvements. Therefore, it works for my use case, but no guarantees are provided. Always keep backups before importing generated XML files.
+I have zero programming experience. I only have basic system administration / helpdesk / tool support skills. This code was created by Microsoft Copilot + Deepseek, with my prompts and overall vision + testing. 
+
+**Always keep backups before importing generated XML files.**
 
 # Lastfm2foobar: import your scrobbles history to foobar2000 'Play Count' column
 
