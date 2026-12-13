@@ -45,7 +45,6 @@ based on your complete Last.fm listening history.
 ---
 ## ⚠️It is strongly recommended to not scrobble any music until the process is finished⚠️
 
----
 # Step 1. Export Your Last.fm History
 
 - Open https://lastfm.ghan.nl/export/ and export your complete listening history as JSON. Could take a while and multiple attempts. 
