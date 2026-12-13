@@ -3,7 +3,6 @@
 build/
 dist/
 *.spec
-Lastfm2Foobar.spec
 
 # Virtual environment
 .venv/
