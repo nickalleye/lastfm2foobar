@@ -4,6 +4,12 @@ build/
 dist/
 *.spec
 
+#Strawberry sync
+strawberry/
+/sync_strawberry.py
+/Lastfm2Strawberry.png
+/Lastfm2Strawberry.py
+
 # Virtual environment
 .venv/
 
@@ -16,6 +22,8 @@ lastfm_clean.json
 library.txt
 playback_statistics.xml
 playback_statistics_import.xml
-unmatched.txt
 /Lastfm2Foobar.xcf
+recenttracks-*.json
+
+
 

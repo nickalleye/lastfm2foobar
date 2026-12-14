@@ -479,11 +479,23 @@ def clean_lastfm_json(input_path, output_path, progress_callback=None):
 
                 date = track.get("date")
                 if isinstance(date, dict):
-                    clean_date = {
-                        field: date[field]
-                        for field in ("uts", "#text")
-                        if field in date
-                    }
+                    clean_date = {}
+                    if "uts" in date:
+                        try:
+                            uts = int(date["uts"])
+                            local_time = datetime.fromtimestamp(uts)
+                            clean_date["uts"] = str(uts)
+                            clean_date["#text"] = (
+                                f"{local_time.day:02d} "
+                                f"{LASTFM_MONTH_ABBREVIATIONS[local_time.month - 1]} "
+                                f"{local_time.year}, {local_time:%H:%M}"
+                            )
+                        except (ValueError, TypeError, OSError):
+                            # fallback: keep original if uts is invalid
+                            if "#text" in date:
+                                clean_date["#text"] = date["#text"]
+                    elif "#text" in date:
+                        clean_date["#text"] = date["#text"]
                     if clean_date:
                         clean_track["date"] = clean_date
 
