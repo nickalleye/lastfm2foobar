@@ -5,10 +5,7 @@ dist/
 *.spec
 
 #Strawberry sync
-strawberry/
-/sync_strawberry.py
-/Lastfm2Strawberry.png
-/Lastfm2Strawberry.py
+db_backups/
 
 # Virtual environment
 .venv/
