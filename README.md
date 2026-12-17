@@ -93,7 +93,7 @@ Library
 → Export Statistics
 ```
 
-Save the file anywhere. Creating a backup copy is strongly recommended:
+Save the file anywhere and name it `playback_statistics.xml` (for convenience). Creating a backup copy is strongly recommended:
 
 ---
 
