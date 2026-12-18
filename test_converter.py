@@ -1,15 +1,29 @@
 import json
+import os
 import tempfile
+import time
 import unittest
 from datetime import datetime, timedelta, UTC
 from pathlib import Path
+
+os.environ["TZ"] = "UTC"
+if hasattr(time, "tzset"):
+    time.tzset()
 
 from converter import (
     append_custom_scrobbles,
     clean_lastfm_json,
     convert,
     normalize,
-    parse_custom_scrobbles
+    parse_custom_scrobbles,
+)
+from scrobble_db import (
+    add_manual_scrobbles,
+    connect,
+    import_lastfm_json,
+    load_stats,
+    merge_foobar_stats,
+    merge_strawberry_stats,
 )
 
 
@@ -261,9 +275,8 @@ class CustomScrobbleTests(unittest.TestCase):
 
             result = json.loads(output_path.read_text(encoding="utf-8"))
             self.assertEqual(count, 1)
-            self.assertEqual(result[0]["track"][0], {"name": "Existing"})
             self.assertEqual(
-                result[0]["track"][1],
+                result[0]["track"][0],
                 {
                     "artist": {"#text": "Added artist"},
                     "name": "Added song",
@@ -274,6 +287,7 @@ class CustomScrobbleTests(unittest.TestCase):
                     },
                 }
             )
+            self.assertEqual(result[0]["track"][1], {"name": "Existing"})
             self.assertTrue(
                 output_path.read_text(encoding="utf-8").startswith("[\n    {")
             )
@@ -286,13 +300,11 @@ class CustomScrobbleTests(unittest.TestCase):
         now = datetime(2026, 12, 12, 15, 0, tzinfo=UTC).astimezone()
         with tempfile.TemporaryDirectory() as directory:
             directory_path = Path(directory)
-            source_path = directory_path / "clean.json"
-            custom_path = directory_path / "clean_custom.json"
+            scrobble_db_path = directory_path / "scrobbles.db"
             library_path = directory_path / "library.txt"
             playback_path = directory_path / "playback_statistics.xml"
             track_path = r"C:\Music\Warlord\Warlord\Devil Drink.flac"
 
-            source_path.write_text('[{"track": []}]\n', encoding="utf-8")
             library_path.write_text(
                 f"{track_path}|Warlord|Warlord|Devil Drink\n"
                 r"C:\Music\Other\Unmatched.flac|Other|Album|Unmatched"
@@ -304,9 +316,8 @@ class CustomScrobbleTests(unittest.TestCase):
                 f'</Item></Entry></Entries>',
                 encoding="utf-8"
             )
-            append_custom_scrobbles(
-                source_path,
-                custom_path,
+            add_manual_scrobbles(
+                scrobble_db_path,
                 "Warlord\n\n"
                 "Love this track\n"
                 "\tDevil Drink\n"
@@ -326,7 +337,7 @@ class CustomScrobbleTests(unittest.TestCase):
 
             application_log = []
             result = convert(
-                lastfm_path=custom_path,
+                db_path=scrobble_db_path,
                 library_path=library_path,
                 playback_path=playback_path,
                 progress_callback=application_log.append
@@ -369,6 +380,7 @@ class CustomScrobbleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             directory_path = Path(directory)
             lastfm_path = directory_path / "clean_custom.json"
+            scrobble_db_path = directory_path / "scrobbles.db"
             library_path = directory_path / "library.txt"
             playback_path = directory_path / "playback_statistics.xml"
             track_path = r"C:\Music\Warlord\Warlord\Devil Drink.flac"
@@ -400,8 +412,9 @@ class CustomScrobbleTests(unittest.TestCase):
                 encoding="utf-8"
             )
 
+            import_lastfm_json(lastfm_path, scrobble_db_path)
             result = convert(
-                lastfm_path=lastfm_path,
+                db_path=scrobble_db_path,
                 library_path=library_path,
                 playback_path=playback_path
             )
@@ -418,6 +431,117 @@ class CustomScrobbleTests(unittest.TestCase):
     def test_rejects_text_without_a_supported_scrobble(self):
         with self.assertRaisesRegex(ValueError, "No scrobbles found"):
             parse_custom_scrobbles("just some copied text")
+
+
+class ScrobbleDatabaseTests(unittest.TestCase):
+    def test_import_is_idempotent_and_lastfm_overwrites_manual(self):
+        with tempfile.TemporaryDirectory() as directory:
+            directory_path = Path(directory)
+            db_path = directory_path / "scrobbles.db"
+            export_path = directory_path / "export.json"
+            export_path.write_text(
+                json.dumps([{
+                    "track": [
+                        {
+                            "artist": {"#text": "Band"},
+                            "album": {"#text": "Record"},
+                            "name": "Tune",
+
+                            "date": {"uts": "1796994900"},
+                        },
+                        {
+                            "artist": {"#text": "Band"},
+                            "album": {"#text": "Record"},
+                            "name": "Tune",
+
+                            "date": {"uts": "1796995000"},
+                        },
+                    ]
+                }]),
+                encoding="utf-8"
+            )
+
+            manual = add_manual_scrobbles(
+                db_path,
+                "Tune | Band | Record | 2026-12-11T13:15:00Z"
+            )
+            self.assertEqual(manual["inserted"], 1)
+
+            first = import_lastfm_json(export_path, db_path)
+            self.assertEqual(first["inserted"], 1)
+            self.assertEqual(first["overwritten"], 1)
+            second = import_lastfm_json(export_path, db_path)
+            self.assertEqual(second["inserted"], 0)
+            self.assertEqual(second["overwritten"], 0)
+            self.assertEqual(second["skipped"], 2)
+
+            conn = connect(db_path)
+            try:
+                rows = conn.execute(
+                    "SELECT source, COUNT(*) FROM scrobbles GROUP BY source"
+                ).fetchall()
+            finally:
+                conn.close()
+            self.assertEqual(rows, [("lastfm", 2)])
+
+    def test_player_stats_merge_with_scrobble_history(self):
+        with tempfile.TemporaryDirectory() as directory:
+            directory_path = Path(directory)
+            db_path = directory_path / "scrobbles.db"
+            strawberry_path = directory_path / "strawberry.db"
+            add_manual_scrobbles(
+                db_path,
+                "Tune | Band | Record | 2026-12-11T13:15:00Z\n"
+                "Tune | Band | Record | 2026-12-11T13:45:00Z"
+
+            )
+
+            strawberry = __import__("sqlite3").connect(strawberry_path)
+            try:
+                strawberry.execute(
+                    "CREATE TABLE songs ("
+                    "artist TEXT, album TEXT, title TEXT, "
+                    "playcount INTEGER, lastplayed INTEGER)"
+                )
+                strawberry.execute(
+                    "INSERT INTO songs VALUES (?, ?, ?, ?, ?)",
+                    ("Band", "Record", "Tune", 5, 1796998000),
+
+                )
+                strawberry.commit()
+            finally:
+                strawberry.close()
+
+            merge_strawberry_stats(db_path, strawberry_path)
+            stats = load_stats(db_path)
+            track = stats["band|record|tune"]
+            self.assertEqual(track["count"], 5)
+            self.assertEqual(track["last"], 1796998000)
+
+    def test_merge_foobar_stats(self):
+        with tempfile.TemporaryDirectory() as directory:
+            directory_path = Path(directory)
+            db_path = directory_path / "scrobbles.db"
+            library_path = directory_path / "library.txt"
+            playback_path = directory_path / "playback_statistics.xml"
+            track_path = r"C:\Music\Artist\Album\Song.flac"
+            filetime = (400 + 11644473600) * 10000000
+            library_path.write_text(
+                f"{track_path}|Artist|Album|Song\n",
+                encoding="utf-8"
+            )
+            playback_path.write_text(
+                f'<Entries><Entry Count="7" LastPlayed="{filetime}">'
+                f'<Item Path="{track_path}"></Item></Entry></Entries>',
+                encoding="utf-8"
+            )
+
+            result = merge_foobar_stats(db_path, library_path, playback_path)
+            self.assertEqual(result["updated"], 1)
+            stats = load_stats(db_path)
+            track = stats["artist|album|song"]
+            self.assertEqual(track["count"], 7)
+            self.assertEqual(track["last"], 400)
 
 
 class TrackNameNormalizationTests(unittest.TestCase):

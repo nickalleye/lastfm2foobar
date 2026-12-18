@@ -1,8 +1,7 @@
 """
-Sync play counts from lastfm_clean.json into Strawberry's SQLite database.
+Sync play counts from scrobbles.db into Strawberry's SQLite database.
 Run with Strawberry closed. Backup strawberry.db first.
 """
-import json
 import sqlite3
 import sys
 import shutil
@@ -11,59 +10,20 @@ from datetime import datetime
 from pathlib import Path
 
 from converter import make_key, normalize
+from scrobble_db import load_stats
 
 
-def load_lastfm_stats(json_path):
-    """Read lastfm_clean.json and compute count/first/last per track."""
-    with Path(json_path).open("r", encoding="utf-8") as f:
-        data = json.load(f)
-
-    all_tracks = []
-    for group in data:
-        if isinstance(group, dict) and isinstance(group.get("track"), list):
-            all_tracks.extend(group["track"])
-
-    stats = defaultdict(lambda: {"count": 0, "first": None, "last": None})
-
-    for track in all_tracks:
-        try:
-            if track.get("@attr", {}).get("nowplaying") == "true":
-                continue
-            if "date" not in track:
-                continue
-
-            artist = track.get("artist", {}).get("#text", "")
-            album = track.get("album", {}).get("#text", "")
-            title = track.get("name", "")
-            uts = int(track["date"]["uts"])
-
-            key = make_key(artist, album, title)
-            stats[key]["count"] += 1
-            stats[key]["first"] = (
-                uts if stats[key]["first"] is None
-                else min(stats[key]["first"], uts)
-            )
-            stats[key]["last"] = (
-                uts if stats[key]["last"] is None
-                else max(stats[key]["last"], uts)
-            )
-        except (KeyError, TypeError, ValueError):
-            continue
-
-    return stats
-
-
-def sync_strawberry(json_path, db_path, progress_callback=None, dry_run=False):
+def sync_strawberry(scrobble_db_path, strawberry_db_path, progress_callback=None, dry_run=False):
     def log(*values):
         if progress_callback is None:
             print(*values)
         else:
             progress_callback(" ".join(str(v) for v in values))
 
-    stats = load_lastfm_stats(json_path)
-    log("Loaded Last.fm stats:", len(stats))
+    stats = load_stats(scrobble_db_path)
+    log("Loaded scrobble stats:", len(stats))
     # Create a timestamped backup of the database before modifying it
-    db_path_obj = Path(db_path)
+    db_path_obj = Path(strawberry_db_path)
     backup_dir = Path(__file__).resolve().parent / "db_backups"
     backup_dir.mkdir(exist_ok=True)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -71,7 +31,7 @@ def sync_strawberry(json_path, db_path, progress_callback=None, dry_run=False):
     shutil.copy2(db_path_obj, backup_path)
     log(f"Backup created: {backup_path}")
 
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path_obj)
     cur = conn.cursor()
 
     cur.execute("SELECT ROWID, artist, album, title, playcount, lastplayed FROM songs")
@@ -144,11 +104,11 @@ def sync_strawberry(json_path, db_path, progress_callback=None, dry_run=False):
 
 if __name__ == "__main__":
     if len(sys.argv) < 3:
-        print("Usage: python3 sync_strawberry.py lastfm_clean.json strawberry.db [--dry-run]")
+        print("Usage: python3 sync_strawberry.py scrobbles.db strawberry.db [--dry-run]")
         sys.exit(1)
 
-    json_path = sys.argv[1]
-    db_path = sys.argv[2]
+    scrobble_db_path = sys.argv[1]
+    strawberry_db_path = sys.argv[2]
     dry_run = "--dry-run" in sys.argv
 
-    sync_strawberry(json_path, db_path, dry_run=dry_run)
+    sync_strawberry(scrobble_db_path, strawberry_db_path, dry_run=dry_run)

@@ -6,15 +6,16 @@ import sys
 import os
 import json
 from datetime import datetime
-from pathlib import Path
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog
 from queue import Empty, Queue
 from threading import Thread
 
-from converter import (
-    append_custom_scrobbles,
-    clean_lastfm_json,
+from scrobble_db import (
+    SCROBBLE_DB,
+    add_manual_scrobbles,
+    import_lastfm_json,
+    merge_strawberry_stats,
 )
 from sync_strawberry import sync_strawberry
 
@@ -82,7 +83,7 @@ def show_context_menu(event):
 def convert():
     output_box.delete("1.0", tk.END)
     selected_files = {
-        "Last.fm JSON": lastfm_path.get().strip(),
+        "Scrobble database": scrobble_db_path.get().strip(),
         "Strawberry Database": db_path.get().strip(),
     }
 
@@ -105,8 +106,9 @@ def convert():
 
     output_box.insert(tk.END, "Starting sync...\n\n")
     convert_button.config(state=tk.DISABLED)
-    clean_button.config(state=tk.DISABLED)
+    import_button.config(state=tk.DISABLED)
     add_button.config(state=tk.DISABLED)
+    sync_button.config(state=tk.DISABLED)
     ok_button.config(state=tk.DISABLED)
 
     messages = Queue()
@@ -117,8 +119,8 @@ def convert():
     def run():
         try:
             sync_strawberry(
-                json_path=selected_files["Last.fm JSON"],
-                db_path=selected_files["Strawberry Database"],
+                scrobble_db_path=selected_files["Scrobble database"],
+                strawberry_db_path=selected_files["Strawberry Database"],
                 progress_callback=report
             )
         except Exception as e:
@@ -152,8 +154,9 @@ def convert():
                             "\n✅ Sync completed successfully."
                         )
                     convert_button.config(state=tk.NORMAL)
-                    clean_button.config(state=tk.NORMAL)
+                    import_button.config(state=tk.NORMAL)
                     add_button.config(state=tk.NORMAL)
+                    sync_button.config(state=tk.NORMAL)
                     ok_button.config(state=tk.NORMAL)
                     output_box.see(tk.END)
                     return
@@ -165,28 +168,24 @@ def convert():
     root.after(100, update_output)
 
 
-def clean_json():
+def import_json():
     source_path = lastfm_path.get().strip()
+    scrobble_db_value = scrobble_db_path.get().strip()
     if not source_path or not os.path.isfile(source_path):
         output_box.delete("1.0", tk.END)
         output_box.insert(tk.END, "Select a valid Last.fm JSON file first.")
         return
-
-    destination_path = filedialog.asksaveasfilename(
-        title="Save cleaned Last.fm JSON",
-        initialdir=os.path.dirname(source_path),
-        initialfile="lastfm_clean.json",
-        defaultextension=".json",
-        filetypes=file_types["lastfm"]
-    )
-    if not destination_path:
+    if not scrobble_db_value:
+        output_box.delete("1.0", tk.END)
+        output_box.insert(tk.END, "Select a Scrobble database path first.")
         return
 
     output_box.delete("1.0", tk.END)
-    output_box.insert(tk.END, "Starting JSON cleanup...\n\n")
+    output_box.insert(tk.END, "Starting JSON import...\n\n")
     convert_button.config(state=tk.DISABLED)
-    clean_button.config(state=tk.DISABLED)
+    import_button.config(state=tk.DISABLED)
     add_button.config(state=tk.DISABLED)
+    sync_button.config(state=tk.DISABLED)
     ok_button.config(state=tk.DISABLED)
 
     messages = Queue()
@@ -196,12 +195,12 @@ def clean_json():
 
     def run():
         try:
-            track_count = clean_lastfm_json(
+            result = import_lastfm_json(
                 source_path,
-                destination_path,
+                scrobble_db_value,
                 progress_callback=report
             )
-            messages.put(("result", track_count))
+            messages.put(("result", result))
         except Exception as error:
             messages.put(("error", str(error)))
         finally:
@@ -210,10 +209,10 @@ def clean_json():
     worker = Thread(target=run)
     worker.start()
     failed = False
-    track_count = 0
+    result = {}
 
     def update_output():
-        nonlocal failed, track_count
+        nonlocal failed, result
 
         try:
             while True:
@@ -225,25 +224,112 @@ def clean_json():
                     if follow_output:
                         output_box.see(tk.END)
                 elif message_type == "result":
-                    track_count = message
+                    result = message
                 elif message_type == "error":
                     failed = True
                     output_box.insert(
                         tk.END,
-                        f"\n❌ JSON cleanup failed:\n{message}"
+                        f"\n❌ JSON import failed:\n{message}"
                     )
                 elif message_type == "finished":
                     if not failed:
                         output_box.insert(
                             tk.END,
-                            f"\n✅ Cleaned {track_count:,} tracks.\n"
-                            f"Saved to: {os.path.normpath(destination_path)}\n\n"
-                            "You can edit this file or select it as the "
-                            "Last.fm JSON input."
+                            f"\n✅ Import finished.\n"
+                            f"New: {result.get('inserted', 0):,}, "
+                            f"updated: {result.get('overwritten', 0):,}, "
+                            f"unchanged: {result.get('skipped', 0):,}.\n"
+                            f"Database: {os.path.normpath(scrobble_db_value)}\n"
                         )
                     convert_button.config(state=tk.NORMAL)
-                    clean_button.config(state=tk.NORMAL)
+                    import_button.config(state=tk.NORMAL)
                     add_button.config(state=tk.NORMAL)
+                    sync_button.config(state=tk.NORMAL)
+                    ok_button.config(state=tk.NORMAL)
+                    output_box.see(tk.END)
+                    return
+        except Empty:
+            pass
+
+        root.after(100, update_output)
+
+    root.after(100, update_output)
+
+
+def sync_player():
+    scrobble_db_value = scrobble_db_path.get().strip()
+    strawberry_db_value = db_path.get().strip()
+    if not scrobble_db_value:
+        output_box.delete("1.0", tk.END)
+        output_box.insert(tk.END, "Select a Scrobble database path first.")
+        return
+    if not strawberry_db_value or not os.path.isfile(strawberry_db_value):
+        output_box.delete("1.0", tk.END)
+        output_box.insert(tk.END, "Select a valid Strawberry database first.")
+        return
+
+    output_box.delete("1.0", tk.END)
+    output_box.insert(tk.END, "Reading Strawberry statistics...\n\n")
+    convert_button.config(state=tk.DISABLED)
+    import_button.config(state=tk.DISABLED)
+    add_button.config(state=tk.DISABLED)
+    sync_button.config(state=tk.DISABLED)
+    ok_button.config(state=tk.DISABLED)
+
+    messages = Queue()
+
+    def report(message):
+        messages.put(("log", message))
+
+    def run():
+        try:
+            result = merge_strawberry_stats(
+                scrobble_db_value,
+                strawberry_db_value,
+                progress_callback=report
+            )
+            messages.put(("result", result))
+        except Exception as error:
+            messages.put(("error", str(error)))
+        finally:
+            messages.put(("finished", None))
+
+    worker = Thread(target=run)
+    worker.start()
+    failed = False
+    result = {}
+
+    def update_output():
+        nonlocal failed, result
+
+        try:
+            while True:
+                message_type, message = messages.get_nowait()
+
+                if message_type == "log":
+                    follow_output = output_box.yview()[1] >= 0.999
+                    output_box.insert(tk.END, message + "\n")
+                    if follow_output:
+                        output_box.see(tk.END)
+                elif message_type == "result":
+                    result = message
+                elif message_type == "error":
+                    failed = True
+                    output_box.insert(
+                        tk.END,
+                        f"\n❌ Player sync failed:\n{message}"
+                    )
+                elif message_type == "finished":
+                    if not failed:
+                        output_box.insert(
+                            tk.END,
+                            f"\n✅ Player statistics updated "
+                            f"({result.get('updated', 0):,} tracks).\n"
+                        )
+                    convert_button.config(state=tk.NORMAL)
+                    import_button.config(state=tk.NORMAL)
+                    add_button.config(state=tk.NORMAL)
+                    sync_button.config(state=tk.NORMAL)
                     ok_button.config(state=tk.NORMAL)
                     output_box.see(tk.END)
                     return
@@ -261,40 +347,26 @@ def add_pasted_scrobbles():
         custom_status.config(text="Paste scrobbles into the text box first.")
         return
 
-    source_path = filedialog.askopenfilename(
-        title="Choose cleaned Last.fm JSON",
-        initialdir=os.path.dirname(lastfm_path.get()),
-        filetypes=file_types["lastfm"]
-    )
-    if not source_path:
-        return
-
-    source_path = Path(source_path)
-    if not messagebox.askyesno(
-        "Overwrite cleaned JSON?",
-        f"This will overwrite {source_path.name} with the new scrobbles "
-        "added. Continue?"
-    ):
+    scrobble_db_value = scrobble_db_path.get().strip()
+    if not scrobble_db_value:
+        custom_status.config(text="Select a Scrobble database path first.")
         return
 
     try:
-        track_count = append_custom_scrobbles(
-            source_path,
-            source_path,
-            pasted_text
-        )
+        result = add_manual_scrobbles(scrobble_db_value, pasted_text)
     except (OSError, ValueError) as error:
         custom_status.config(text=f"Could not add scrobbles:\n{error}")
         return
 
-    normalized_output_path = os.path.normpath(str(source_path))
-    lastfm_path.set(normalized_output_path)
+    normalized_db_path = os.path.normpath(scrobble_db_value)
     custom_status.config(
         text=(
-            f"Added {track_count:,} scrobbles.\n"
-            f"Updated: {normalized_output_path}"
+            f"Added {result['inserted']:,} scrobbles "
+            f"({result['skipped']:,} already present).\n"
+            f"Database: {normalized_db_path}"
         )
     )
+
 
 def get_latest_json_entry(json_path):
     if not json_path or not os.path.isfile(json_path):
@@ -333,6 +405,8 @@ def get_latest_json_entry(json_path):
 
     except Exception as e:
         return f"Error reading JSON: {e}"
+
+
 def get_latest_db_entry(db_path):
     if not db_path or not os.path.isfile(db_path):
         return "No Strawberry database selected."
@@ -364,6 +438,7 @@ def get_latest_db_entry(db_path):
     except Exception as e:
         return f"Error reading DB: {e}"
 
+
 def toggle_custom_panel():
     if custom_panel.winfo_ismapped():
         custom_panel.pack_forget()
@@ -388,6 +463,7 @@ def toggle_custom_panel():
             )
         )
         custom_panel.pack(fill="both", expand=True, pady=(8, 0), before=output_frame)
+
 
 root = tk.Tk()
 
@@ -422,9 +498,9 @@ instructions = tk.Label(
     main_frame,
     justify="left",
     text=(
-        "Choose the Last.fm JSON and Strawberry database, then click Convert. "
-        "To create an editable Last.fm export, select its JSON and click "
-        "JSON Cleanup."
+        "Import a raw Last.fm JSON export into the scrobble database, then "
+        "click Convert to update Strawberry. Use Sync from Strawberry to pull "
+        "newer live play counts from the player database."
     )
 )
 
@@ -432,12 +508,16 @@ instructions.pack(anchor="w")
 
 file_types = {
     "lastfm": [("JSON files", "*.json"), ("All files", "*.*")],
+    "database": [("SQLite database", "*.db"), ("All files", "*.*")],
     "strawberry": [("SQLite database", "*.db"), ("All files", "*.*")],
 }
 
 app_directory = application_directory()
 lastfm_path = tk.StringVar(
     value=os.path.normpath(os.path.join(app_directory, "lastfm.json"))
+)
+scrobble_db_path = tk.StringVar(
+    value=os.path.normpath(os.path.join(app_directory, SCROBBLE_DB))
 )
 db_path = tk.StringVar(
     value=os.path.expanduser(
@@ -450,7 +530,18 @@ files_frame.pack(fill="x", pady=(12, 4))
 
 file_rows = (
     ("Last.fm JSON", lastfm_path, "Choose Last.fm JSON", file_types["lastfm"]),
-    ("Strawberry Database", db_path, "Choose Strawberry database", file_types["strawberry"]),
+    (
+        "Scrobble database",
+        scrobble_db_path,
+        "Choose scrobble database",
+        file_types["database"],
+    ),
+    (
+        "Strawberry Database",
+        db_path,
+        "Choose Strawberry database",
+        file_types["strawberry"],
+    ),
 )
 
 for row, (label, variable, title, types) in enumerate(file_rows):
@@ -475,32 +566,41 @@ files_frame.grid_columnconfigure(1, weight=1)
 buttons_frame = tk.Frame(main_frame)
 buttons_frame.pack(pady=15)
 
-clean_button = tk.Button(
+import_button = tk.Button(
     buttons_frame,
-    text="JSON Cleanup",
-    command=clean_json,
+    text="Import JSON to DB",
+    command=import_json,
     height=2,
-    width=20
+    width=18
 )
-clean_button.pack(side="left", padx=5)
+import_button.pack(side="left", padx=3)
 
 add_button = tk.Button(
     buttons_frame,
     text="Add recent scrobbles",
     command=toggle_custom_panel,
     height=2,
-    width=20
+    width=18
 )
-add_button.pack(side="left", padx=5)
+add_button.pack(side="left", padx=3)
+
+sync_button = tk.Button(
+    buttons_frame,
+    text="Sync from Strawberry",
+    command=sync_player,
+    height=2,
+    width=18
+)
+sync_button.pack(side="left", padx=3)
 
 convert_button = tk.Button(
     buttons_frame,
     text="Convert",
     command=convert,
     height=2,
-    width=20
+    width=14
 )
-convert_button.pack(side="left", padx=5)
+convert_button.pack(side="left", padx=3)
 
 ok_button = tk.Button(
     buttons_frame,
@@ -577,7 +677,7 @@ custom_input_box.pack(side="left", fill="both", expand=True)
 
 custom_action_button = tk.Button(
     custom_panel,
-    text="Clean and add to JSON",
+    text="Add to database",
     command=add_pasted_scrobbles,
     height=2
 )

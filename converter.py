@@ -110,6 +110,13 @@ def _parse_scrobble_time(value, now_local):
         "nov": 11, "november": 11,
         "dec": 12, "december": 12,
     }
+    month = None
+    month_name = None
+    day = year = hour = minute = ampm = ""
+    month_first = re.fullmatch(
+        r"([a-z]+)\s+(\d{1,2}),?\s+(\d{4}),?\s+(\d{1,2}):(\d{2})",
+        folded
+    )
     month_first = re.fullmatch(
         r"([a-z]+)\s+(\d{1,2}),?\s+(\d{4}),?\s+(\d{1,2}):(\d{2})",
         folded
@@ -353,37 +360,40 @@ def parse_custom_scrobbles(text, now=None):
                 prefer_last_fields=bool(album)
             )
             continue
-
         row_fields = re.split(r"\t+|\s*\|\s*", line)
-        row_times = [
-            (index, parse_time_with_dedup(field))
-            for index, field in enumerate(row_fields)
-        ]
-        timestamp_fields = [
-            (index, timestamp)
-            for index, timestamp in row_times
-            if timestamp is not None
-        ]
-        if len(row_fields) > 1 and timestamp_fields:
-            flush_block()
-            time_index, timestamp = timestamp_fields[-1]
-            make_track(
-                row_fields[:time_index] + row_fields[time_index + 1:],
-                timestamp
-            )
-            continue
+        if len(row_fields) > 1:
+            row_times = [
+                (index, parse_time_with_dedup(field))
+                for index, field in enumerate(row_fields)
+            ]
+            timestamp_fields = [
+                (index, timestamp)
+                for index, timestamp in row_times
+                if timestamp is not None
+            ]
+            if timestamp_fields:
+                flush_block()
+                time_index, timestamp = timestamp_fields[-1]
+                make_track(
+                    row_fields[:time_index] + row_fields[time_index + 1:],
+                    timestamp
+                )
+                continue
 
-        timestamp = parse_time_with_dedup(line)
-        if timestamp is not None:
-            if any(parse_time_with_dedup(value) for value in block):
+        if _parse_scrobble_time(line, now_local) is not None:
+            if any(
+                _parse_scrobble_time(value, now_local) is not None
+                for value in block
+            ):
                 flush_block()
             block.append(line)
             if len(block) > 1 and not any(
-                parse_time_with_dedup(value)
+                _parse_scrobble_time(value, now_local) is not None
                 for value in block[:-1]
             ):
                 flush_block()
             continue
+
 
         block.append(line)
 
@@ -598,10 +608,16 @@ def unix_to_friendly(unix_ts):
 def convert(
     base_dir=None,
     progress_callback=None,
-    lastfm_path=None,
+    db_path=None,
     library_path=None,
     playback_path=None
 ):
+    from scrobble_db import (
+        SCROBBLE_DB,
+        get_latest_scrobble,
+        load_stats,
+    )
+
     def log(*values):
         if progress_callback is None:
             print(*values)
@@ -610,7 +626,7 @@ def convert(
 
     base_dir = Path(base_dir) if base_dir is not None else Path.cwd()
 
-    lastfm_path = Path(lastfm_path) if lastfm_path else base_dir / LASTFM_JSON
+    db_path = Path(db_path) if db_path else base_dir / SCROBBLE_DB
     library_path = Path(library_path) if library_path else base_dir / LIBRARY_TXT
     playback_path = Path(playback_path) if playback_path else base_dir / PLAYBACK_XML
     output_path = playback_path.parent / OUTPUT_XML
@@ -619,86 +635,8 @@ def convert(
         f"playback_statistics_log_{log_timestamp}.txt"
     )
 
-    log("Loading Last.fm JSON...")
-
-    with lastfm_path.open("r", encoding="utf-8") as f:
-        data = json.load(f)
-
-    all_tracks = []
-
-    for obj in data:
-        if isinstance(obj, dict) and "track" in obj:
-            all_tracks.extend(obj["track"])
-
-    log("Total scrobbles:", len(all_tracks))
-
-    stats = defaultdict(lambda: {
-        "count": 0,
-        "first": None,
-        "last": None,
-    })
-
-    processed_scrobbles = 0
-    latest_scrobble = None
-
-    for track in all_tracks:
-        try:
-            if track.get("@attr", {}).get("nowplaying") == "true":
-                continue
-
-            if "date" not in track:
-                continue
-
-            artist = track.get("artist", {}).get("#text", "")
-            album = track.get("album", {}).get("#text", "")
-            title = track.get("name", "")
-
-            processed_scrobbles += 1
-
-            if processed_scrobbles % 1000 == 0:
-                percent = round(
-                    processed_scrobbles / len(all_tracks) * 100,
-                    1
-                )
-
-                log(
-                    f"[{percent}%] "
-                    f"{processed_scrobbles:,} / {len(all_tracks):,} "
-                    f"- {artist} - {title}"
-                )
-
-            uts = int(track["date"]["uts"])
-            if (
-                latest_scrobble is None
-                or uts > latest_scrobble["timestamp"]
-            ):
-                latest_scrobble = {
-                    "timestamp": uts,
-                    "artist": artist,
-                    "album": album,
-                    "title": title,
-                }
-            key = make_key(artist, album, title)
-            stats[key]["count"] += 1
-
-            if stats[key]["first"] is None:
-                stats[key]["first"] = uts
-            else:
-                stats[key]["first"] = min(stats[key]["first"], uts)
-
-            if stats[key]["last"] is None:
-                stats[key]["last"] = uts
-            else:
-                stats[key]["last"] = max(stats[key]["last"], uts)
-
-        except (KeyError, TypeError, ValueError):
-            continue
-
-    log(
-        f"[100.0%] "
-        f"{len(all_tracks):,} / {len(all_tracks):,} "
-        "- Finished processing Last.fm history"
-    )
+    log("Loading scrobble database...")
+    stats = load_stats(db_path)
     log("Unique tracks:", len(stats))
     log("Loading library...")
 
@@ -792,6 +730,8 @@ def convert(
 
         track_stats = info["stats"]
         if not track_stats:
+            return full
+        if track_stats["first"] is None or track_stats["last"] is None:
             return full
 
         count = str(track_stats["count"])
@@ -896,28 +836,22 @@ def convert(
     )
 
     latest_section = ["Latest scrobble (chronological):", ""]
-    latest_track_info = next(
-        (
-            t for t in all_tracks
-            if isinstance(t, dict)
-            and t.get("date")
-            and t.get("name")
-        ),
-        None
-    )
-    if latest_track_info is None:
+    latest_scrobble = get_latest_scrobble(db_path)
+    if latest_scrobble is None:
         latest_section.append("No dated scrobbles found.")
     else:
-        artist = latest_track_info.get("artist", {}).get("#text", "")
-        title = latest_track_info.get("name", "")
-        album = latest_track_info.get("album", {}).get("#text", "")
-        date_text = latest_track_info["date"].get("#text", "")
         latest_track = " - ".join(
-            value for value in (artist, title) if value
+            value for value in (
+                latest_scrobble["artist"],
+                latest_scrobble["title"],
+            ) if value
         )
-        if album:
-            latest_track += f" ({album})"
-        latest_section.append(f"{latest_track} at {date_text}")
+        if latest_scrobble["album"]:
+            latest_track += f" ({latest_scrobble['album']})"
+        latest_section.append(
+            f"{latest_track} at "
+            f"{unix_to_friendly(latest_scrobble['uts'])} UTC"
+        )
 
     separator = "=" * 72
     log_sections = (
