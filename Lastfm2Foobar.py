@@ -1,6 +1,6 @@
 # Lastfm2Foobar
-# Version: 1.4.1
-APP_VERSION = "1.4.1"
+# Version: 2.0.0
+APP_VERSION = "2.0.0"
 
 import sys
 import os
@@ -438,7 +438,7 @@ def get_latest_scrobble_db_entry(db_path):
         track_info = " - ".join(
             v for v in (latest["artist"], latest["title"]) if v
         )
-        return f"Latest entry (scrobble db): {track_info} | {friendly_time}"
+        return f"Latest entry (local DB): {track_info} | {friendly_time}"
 
     except Exception as e:
         return f"Error reading scrobble DB: {e}"
@@ -566,6 +566,7 @@ main_frame.pack(fill="both", expand=True)
 instructions = tk.Label(
     main_frame,
     justify="left",
+    anchor="w",
     text=(
         "Import a raw Last.fm JSON export into the scrobble database, then "
         "click Convert to update Playback Statistics. Use Sync from foobar "
@@ -573,7 +574,13 @@ instructions = tk.Label(
     )
 )
 
-instructions.pack(anchor="w")
+instructions.pack(anchor="w", fill="x")
+main_frame.bind(
+    "<Configure>",
+    lambda event: instructions.config(
+        wraplength=max(event.width - 20, 200)
+    )
+)
 
 file_types = {
     "lastfm": [("JSON files", "*.json"), ("All files", "*.*")],
@@ -637,37 +644,28 @@ buttons_frame.pack(pady=15)
 
 import_button = tk.Button(
     buttons_frame,
-    text="Import JSON to DB",
+    text="Import JSON\nto local DB",
     command=import_json,
     height=2,
-    width=18
+    width=22
 )
 import_button.pack(side="left", padx=3)
 
 add_button = tk.Button(
     buttons_frame,
-    text="Add recent scrobbles",
+    text="Manually add\nscrobbles to local DB",
     command=toggle_custom_panel,
     height=2,
-    width=18
+    width=22
 )
 add_button.pack(side="left", padx=3)
 
-sync_button = tk.Button(
-    buttons_frame,
-    text="Sync from foobar",
-    command=sync_player,
-    height=2,
-    width=18
-)
-sync_button.pack(side="left", padx=3)
-
 convert_button = tk.Button(
     buttons_frame,
-    text="Convert",
+    text="Convert from local DB\nto foobar XML",
     command=convert,
     height=2,
-    width=14
+    width=22
 )
 convert_button.pack(side="left", padx=3)
 
@@ -708,13 +706,12 @@ output_box.insert(
 )
 
 custom_panel = tk.Frame(main_frame)
-# hidden by default — shown/hidden by the "Add recent scrobbles" button
+# hidden by default — shown/hidden by the "Manually add scrobbles" button
 
 custom_instructions = tk.Label(
     custom_panel,
     justify="left",
     anchor="w",
-    wraplength=850,
     text=(
         "Paste text copied from Last.fm, including a Markdown table or "
         "plain-text list, or use either format below:\n"
@@ -727,6 +724,12 @@ custom_instructions = tk.Label(
     )
 )
 custom_instructions.pack(fill="x", pady=(0, 8))
+custom_panel.bind(
+    "<Configure>",
+    lambda event: custom_instructions.config(
+        wraplength=max(event.width - 20, 200)
+    )
+)
 
 custom_text_frame = tk.Frame(custom_panel)
 custom_text_frame.pack(fill="both", expand=True)
@@ -749,26 +752,43 @@ custom_buttons_frame.pack(pady=(10, 5))
 
 custom_action_button = tk.Button(
     custom_buttons_frame,
-    text="Add to database",
+    text="Add to local DB",
     command=add_pasted_scrobbles,
-    height=2
+    height=2,
+    width=22
 )
 custom_action_button.pack(side="left", padx=3)
 
+sync_button = tk.Button(
+    custom_buttons_frame,
+    text="Sync from foobar\nto local DB",
+    command=sync_player,
+    height=2,
+    width=22
+)
+sync_button.pack(side="left", padx=3)
+
 custom_update_button = tk.Button(
     custom_buttons_frame,
-    text="Update",
+    text="Refresh",
     command=refresh_latest_info,
-    height=2
+    height=2,
+    width=22
 )
 custom_update_button.pack(side="left", padx=3)
 
 custom_status = tk.Label(
     custom_panel,
     justify="left",
-    anchor="w",
-    wraplength=850
+    anchor="w"
 )
 custom_status.pack(fill="x")
+custom_panel.bind(
+    "<Configure>",
+    lambda event: custom_status.config(
+        wraplength=max(event.width - 20, 200)
+    ),
+    add="+"
+)
 
 root.mainloop()

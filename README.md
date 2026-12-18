@@ -117,7 +117,7 @@ To manually add recent scrobbles to your local database (pasted from Last.fm):
 - Copy the desired tracks from https://www.last.fm/user/YOURUSERNAME/library and paste them into the window as a text. The most important values are `artist`, `track` and `timestamp`
 - Click `Add to database`
 - You can use this method later on if you don't want to start the exporting process all over again and keep your lastfm_clean.json file up to date. 
-- You can also use the `Sync from foobar` button to update your local database if Foobar2000 is ahead of it. 
+- You can also use the `Sync from foobar` button to update your local database if Foobar2000 is ahead of it. You can press `Update` 
 - Press `Convert` after you've manually added your scrobbles.
 ---
 
