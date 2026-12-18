@@ -6,6 +6,7 @@ import sys
 import os
 import re
 import html
+import json
 import tkinter as tk
 from tkinter import filedialog
 from datetime import datetime
@@ -16,6 +17,7 @@ from converter import convert as run_conversion
 from scrobble_db import (
     SCROBBLE_DB,
     add_manual_scrobbles,
+    get_latest_scrobble,
     import_lastfm_json,
     merge_foobar_stats,
 )
@@ -377,6 +379,71 @@ def add_pasted_scrobbles():
     )
 
 
+def get_latest_json_entry(json_path):
+    if not json_path or not os.path.isfile(json_path):
+        return "No Last.fm JSON selected."
+
+    try:
+        with open(json_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+
+        if not isinstance(data, list):
+            return "Invalid JSON format."
+
+        all_tracks = []
+        for group in data:
+            if isinstance(group, dict) and isinstance(group.get("track"), list):
+                all_tracks.extend(group["track"])
+
+        latest = next(
+            (
+                t for t in all_tracks
+                if isinstance(t, dict)
+                and t.get("date")
+                and t.get("name")
+            ),
+            None
+        )
+        if latest is None:
+            return "No dated tracks found in JSON."
+
+        artist = latest.get("artist", {}).get("#text", "")
+        title = latest.get("name", "")
+        date_info = latest["date"]
+        try:
+            date_text = datetime.fromtimestamp(
+                int(date_info["uts"])
+            ).strftime("%Y-%m-%d %H:%M:%S")
+        except (KeyError, TypeError, ValueError):
+            date_text = date_info.get("#text", "")
+
+        track_info = " - ".join(v for v in (artist, title) if v)
+        return f"Latest entry (json): {track_info} | {date_text}"
+
+    except Exception as e:
+        return f"Error reading JSON: {e}"
+
+
+def get_latest_scrobble_db_entry(db_path):
+    if not db_path or not os.path.isfile(db_path):
+        return "No Scrobble database selected."
+
+    try:
+        latest = get_latest_scrobble(db_path)
+        if latest is None:
+            return "No scrobbles found in scrobble DB."
+
+        local_dt = datetime.fromtimestamp(latest["uts"])
+        friendly_time = local_dt.strftime("%Y-%m-%d %H:%M:%S")
+        track_info = " - ".join(
+            v for v in (latest["artist"], latest["title"]) if v
+        )
+        return f"Latest entry (scrobble db): {track_info} | {friendly_time}"
+
+    except Exception as e:
+        return f"Error reading scrobble DB: {e}"
+
+
 def get_latest_xml_entry(xml_path):
     if not xml_path or not os.path.isfile(xml_path):
         return "No Playback Statistics XML selected."
@@ -423,35 +490,46 @@ def get_latest_xml_entry(xml_path):
         raw_name = os.path.basename(latest_path)
         track_name = html.unescape(os.path.splitext(raw_name)[0])
 
-        return f"Latest entry: {track_name} | {friendly_time}"
+        return f"Latest entry (xml): {track_name} | {friendly_time}"
 
     except Exception as e:
         return f"Error reading XML: {e}"
+
+
+CUSTOM_HELP_TEXT = (
+    "Paste text copied from Last.fm, including a Markdown table or "
+    "plain-text list, or use either format below:\n"
+    "• One row: track title | artist | optional album | played-at time "
+    "(tab-separated rows work too).\n"
+    "• One block per scrobble: track title, artist, optional album, then "
+    "played-at time on separate lines.\n"
+    "Timestamps can be Last.fm dates, ISO dates, or relative times such "
+    "as “5 minutes ago”. Relative times use your current local time."
+)
+
+
+def refresh_latest_info():
+    json_path = lastfm_path.get().strip()
+    scrobble_db_value = db_path.get().strip()
+    xml_path = playback_path.get().strip()
+    latest_json_text = get_latest_json_entry(json_path)
+    latest_scrobble_db_text = get_latest_scrobble_db_entry(scrobble_db_value)
+    latest_xml_text = get_latest_xml_entry(xml_path)
+    custom_instructions.config(
+        text=(
+            f"{latest_json_text}\n"
+            f"{latest_scrobble_db_text}\n"
+            f"{latest_xml_text}\n\n"
+            f"{CUSTOM_HELP_TEXT}"
+        )
+    )
 
 
 def toggle_custom_panel():
     if custom_panel.winfo_ismapped():
         custom_panel.pack_forget()
     else:
-        # Get the latest scrobble info from the selected XML
-        xml_path = playback_path.get().strip()
-        latest_info_text = get_latest_xml_entry(xml_path)
-
-        # Update the instruction label dynamically
-        custom_instructions.config(
-            text=(
-                f"{latest_info_text}\n\n"
-                "Paste text copied from Last.fm, including a Markdown table or "
-                "plain-text list, or use either format below:\n"
-                "• One row: track title | artist | optional album | played-at time "
-                "(tab-separated rows work too).\n"
-                "• One block per scrobble: track title, artist, optional album, then "
-                "played-at time on separate lines.\n"
-                "Timestamps can be Last.fm dates, ISO dates, or relative times such "
-                "as “5 minutes ago”. Relative times use your current local time."
-            )
-        )
-
+        refresh_latest_info()
         # Show the panel
         custom_panel.pack(fill="both", expand=True, pady=(8, 0), before=output_frame)
 
@@ -666,13 +744,24 @@ custom_scrollbar.config(command=custom_input_box.yview)
 custom_scrollbar.pack(side="right", fill="y")
 custom_input_box.pack(side="left", fill="both", expand=True)
 
+custom_buttons_frame = tk.Frame(custom_panel)
+custom_buttons_frame.pack(pady=(10, 5))
+
 custom_action_button = tk.Button(
-    custom_panel,
+    custom_buttons_frame,
     text="Add to database",
     command=add_pasted_scrobbles,
     height=2
 )
-custom_action_button.pack(pady=(10, 5))
+custom_action_button.pack(side="left", padx=3)
+
+custom_update_button = tk.Button(
+    custom_buttons_frame,
+    text="Update",
+    command=refresh_latest_info,
+    height=2
+)
+custom_update_button.pack(side="left", padx=3)
 
 custom_status = tk.Label(
     custom_panel,

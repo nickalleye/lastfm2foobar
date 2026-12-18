@@ -14,6 +14,7 @@ from threading import Thread
 from scrobble_db import (
     SCROBBLE_DB,
     add_manual_scrobbles,
+    get_latest_scrobble,
     import_lastfm_json,
     merge_strawberry_stats,
 )
@@ -398,13 +399,39 @@ def get_latest_json_entry(json_path):
 
         artist = latest.get("artist", {}).get("#text", "")
         title = latest.get("name", "")
-        date_text = latest["date"].get("#text", "")
+        date_info = latest["date"]
+        try:
+            date_text = datetime.fromtimestamp(
+                int(date_info["uts"])
+            ).strftime("%Y-%m-%d %H:%M:%S")
+        except (KeyError, TypeError, ValueError):
+            date_text = date_info.get("#text", "")
 
         track_info = " - ".join(v for v in (artist, title) if v)
         return f"Latest entry (json): {track_info} | {date_text}"
 
     except Exception as e:
         return f"Error reading JSON: {e}"
+
+
+def get_latest_scrobble_db_entry(db_path):
+    if not db_path or not os.path.isfile(db_path):
+        return "No Scrobble database selected."
+
+    try:
+        latest = get_latest_scrobble(db_path)
+        if latest is None:
+            return "No scrobbles found in scrobble DB."
+
+        local_dt = datetime.fromtimestamp(latest["uts"])
+        friendly_time = local_dt.strftime("%Y-%m-%d %H:%M:%S")
+        track_info = " - ".join(
+            v for v in (latest["artist"], latest["title"]) if v
+        )
+        return f"Latest entry (scrobble db): {track_info} | {friendly_time}"
+
+    except Exception as e:
+        return f"Error reading scrobble DB: {e}"
 
 
 def get_latest_db_entry(db_path):
@@ -433,35 +460,46 @@ def get_latest_db_entry(db_path):
         local_dt = datetime.fromtimestamp(lastplayed)
         friendly_time = local_dt.strftime("%Y-%m-%d %H:%M:%S")
         track_info = " - ".join(v for v in (artist, title) if v)
-        return f"Latest entry (db): {track_info} | {friendly_time}"
+        return f"Latest entry (strawberry db): {track_info} | {friendly_time}"
 
     except Exception as e:
         return f"Error reading DB: {e}"
+
+
+CUSTOM_HELP_TEXT = (
+    "Paste text copied from Last.fm, including a Markdown table or "
+    "plain-text list, or use either format below:\n"
+    "• One row: track title | artist | optional album | played-at time "
+    "(tab-separated rows work too).\n"
+    "• One block per scrobble: track title, artist, optional album, then "
+    "played-at time on separate lines.\n"
+    "Timestamps can be Last.fm dates, ISO dates, or relative times such "
+    "as “5 minutes ago”. Relative times use your current local time."
+)
+
+
+def refresh_latest_info():
+    json_path = lastfm_path.get().strip()
+    scrobble_db_value = scrobble_db_path.get().strip()
+    db_path_value = db_path.get().strip()
+    latest_json_text = get_latest_json_entry(json_path)
+    latest_scrobble_db_text = get_latest_scrobble_db_entry(scrobble_db_value)
+    latest_db_text = get_latest_db_entry(db_path_value)
+    custom_instructions.config(
+        text=(
+            f"{latest_json_text}\n"
+            f"{latest_scrobble_db_text}\n"
+            f"{latest_db_text}\n\n"
+            f"{CUSTOM_HELP_TEXT}"
+        )
+    )
 
 
 def toggle_custom_panel():
     if custom_panel.winfo_ismapped():
         custom_panel.pack_forget()
     else:
-        json_path = lastfm_path.get().strip()
-        db_path_value = db_path.get().strip()
-        latest_json_text = get_latest_json_entry(json_path)
-        latest_db_text = get_latest_db_entry(db_path_value)
-
-        custom_instructions.config(
-            text=(
-                f"{latest_json_text}\n"
-                f"{latest_db_text}\n\n"
-                "Paste text copied from Last.fm, including a Markdown table or "
-                "plain-text list, or use either format below:\n"
-                "• One row: track title | artist | optional album | played-at time "
-                "(tab-separated rows work too).\n"
-                "• One block per scrobble: track title, artist, optional album, then "
-                "played-at time on separate lines.\n"
-                "Timestamps can be Last.fm dates, ISO dates, or relative times such "
-                "as “5 minutes ago”. Relative times use your current local time."
-            )
-        )
+        refresh_latest_info()
         custom_panel.pack(fill="both", expand=True, pady=(8, 0), before=output_frame)
 
 
@@ -675,13 +713,24 @@ custom_scrollbar.config(command=custom_input_box.yview)
 custom_scrollbar.pack(side="right", fill="y")
 custom_input_box.pack(side="left", fill="both", expand=True)
 
+custom_buttons_frame = tk.Frame(custom_panel)
+custom_buttons_frame.pack(pady=(10, 5))
+
 custom_action_button = tk.Button(
-    custom_panel,
+    custom_buttons_frame,
     text="Add to database",
     command=add_pasted_scrobbles,
     height=2
 )
-custom_action_button.pack(pady=(10, 5))
+custom_action_button.pack(side="left", padx=3)
+
+custom_update_button = tk.Button(
+    custom_buttons_frame,
+    text="Update",
+    command=refresh_latest_info,
+    height=2
+)
+custom_update_button.pack(side="left", padx=3)
 
 custom_status = tk.Label(
     custom_panel,

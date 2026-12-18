@@ -5,11 +5,10 @@ Run with Strawberry closed. Backup strawberry.db first.
 import sqlite3
 import sys
 import shutil
-from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
 
-from converter import make_key, normalize
+from converter import make_track_key
 from scrobble_db import load_stats
 
 
@@ -38,32 +37,13 @@ def sync_strawberry(scrobble_db_path, strawberry_db_path, progress_callback=None
     rows = cur.fetchall()
     log("Strawberry songs:", len(rows))
 
-    library_albums_by_track = defaultdict(set)
-    for _, artist, album, title, _, _ in rows:
-        if album:
-            artist_title_key = (normalize(artist or ""), normalize(title or ""))
-            library_albums_by_track[artist_title_key].add(normalize(album))
-
     updated = 0
     unmatched = 0
     changes = []
 
     for rowid, artist, album, title, playcount, lastplayed in rows:
-        key = make_key(artist or "", album or "", title or "")
+        key = make_track_key(artist or "", title or "")
         track_stats = stats.get(key)
-
-        albumless = stats.get(make_key(artist or "", "", title or ""))
-        artist_title_key = (normalize(artist or ""), normalize(title or ""))
-
-        if albumless and len(library_albums_by_track[artist_title_key]) == 1:
-            if track_stats:
-                track_stats = {
-                    "count": track_stats["count"] + albumless["count"],
-                    "first": min(track_stats["first"], albumless["first"]),
-                    "last": max(track_stats["last"], albumless["last"]),
-                }
-            else:
-                track_stats = albumless
 
         if track_stats is None:
             unmatched += 1

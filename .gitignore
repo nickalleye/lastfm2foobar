@@ -15,6 +15,7 @@ __pycache__/
 *.pyc
 
 # Personal data
+scrobbles.db
 lastfm_clean.json
 library.txt
 playback_statistics.xml

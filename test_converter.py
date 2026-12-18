@@ -357,14 +357,14 @@ class CustomScrobbleTests(unittest.TestCase):
             self.assertIn("Unmatched library tracks:\n\nOther | Album | Unmatched", run_log)
             self.assertIn("Latest scrobble (chronological):", run_log)
             self.assertIn("Devil Drink (Warlord)", run_log)
-            self.assertIn("2026-12-12 14:52:00 UTC", run_log)
+            self.assertIn("2026-12-12 14:52:00", run_log)
             self.assertIn(
                 "1 - Warlord - Devil Drink (Warlord) was 0, now 2",
                 application_log
             )
             self.assertIn("Latest scrobble (chronological):", application_log)
             self.assertTrue(any(
-                "2026-12-12 14:52:00 UTC" in line
+                "2026-12-12 14:52:00" in line
                 for line in application_log
             ))
             self.assertRegex(
@@ -514,7 +514,7 @@ class ScrobbleDatabaseTests(unittest.TestCase):
 
             merge_strawberry_stats(db_path, strawberry_path)
             stats = load_stats(db_path)
-            track = stats["band|record|tune"]
+            track = stats["band|tune"]
             self.assertEqual(track["count"], 5)
             self.assertEqual(track["last"], 1796998000)
 
@@ -539,9 +539,219 @@ class ScrobbleDatabaseTests(unittest.TestCase):
             result = merge_foobar_stats(db_path, library_path, playback_path)
             self.assertEqual(result["updated"], 1)
             stats = load_stats(db_path)
-            track = stats["artist|album|song"]
+            track = stats["artist|song"]
             self.assertEqual(track["count"], 7)
             self.assertEqual(track["last"], 400)
+
+
+class AlbumAgnosticTests(unittest.TestCase):
+    def test_manual_albumless_scrobble_overwritten_by_lastfm_with_album(self):
+        with tempfile.TemporaryDirectory() as directory:
+            directory_path = Path(directory)
+            db_path = directory_path / "scrobbles.db"
+            export_path = directory_path / "export.json"
+            export_path.write_text(
+                json.dumps([{
+                    "track": [{
+                        "artist": {"#text": "Band"},
+                        "album": {"#text": "Record"},
+                        "name": "Tune",
+                        "date": {"uts": "1796994900"},
+                    }]
+                }]),
+                encoding="utf-8"
+            )
+
+            manual = add_manual_scrobbles(
+                db_path,
+                "Tune | Band | 2026-12-11T13:15:00Z"
+            )
+            self.assertEqual(manual["inserted"], 1)
+
+            result = import_lastfm_json(export_path, db_path)
+            self.assertEqual(result["inserted"], 0)
+            self.assertEqual(result["overwritten"], 1)
+
+            conn = connect(db_path)
+            try:
+                rows = conn.execute(
+                    "SELECT album, source FROM scrobbles"
+                ).fetchall()
+            finally:
+                conn.close()
+            self.assertEqual(rows, [("Record", "lastfm")])
+
+            stats = load_stats(db_path)
+            self.assertEqual(list(stats), ["band|tune"])
+            self.assertEqual(stats["band|tune"]["count"], 1)
+
+    def test_same_scrobble_across_albums_collapses_to_one_row(self):
+        with tempfile.TemporaryDirectory() as directory:
+            directory_path = Path(directory)
+            db_path = directory_path / "scrobbles.db"
+            export_path = directory_path / "export.json"
+            export_path.write_text(
+                json.dumps([{
+                    "track": [
+                        {
+                            "artist": {"#text": "Band"},
+                            "album": {"#text": "Album A"},
+                            "name": "Tune",
+                            "date": {"uts": "1796994900"},
+                        },
+                        {
+                            "artist": {"#text": "Band"},
+                            "album": {"#text": "Album B"},
+                            "name": "Tune",
+                            "date": {"uts": "1796994900"},
+                        },
+                    ]
+                }]),
+                encoding="utf-8"
+            )
+
+            result = import_lastfm_json(export_path, db_path)
+            self.assertEqual(result["inserted"], 1)
+            self.assertEqual(result["skipped"], 1)
+
+            stats = load_stats(db_path)
+            self.assertEqual(stats["band|tune"]["count"], 1)
+
+    def test_convert_matches_ignoring_album(self):
+        with tempfile.TemporaryDirectory() as directory:
+            directory_path = Path(directory)
+            db_path = directory_path / "scrobbles.db"
+            library_path = directory_path / "library.txt"
+            playback_path = directory_path / "playback_statistics.xml"
+            export_path = directory_path / "export.json"
+            track_path = r"C:\Music\Band\Other Album\Tune.flac"
+            export_path.write_text(
+                json.dumps([{
+                    "track": [{
+                        "artist": {"#text": "Band"},
+                        "album": {"#text": "Record"},
+                        "name": "Tune",
+                        "date": {"uts": "1796994900"},
+                    }]
+                }]),
+                encoding="utf-8"
+            )
+            library_path.write_text(
+                f"{track_path}|Band|Other Album|Tune\n",
+                encoding="utf-8"
+            )
+            playback_path.write_text(
+                f'<Entries><Entry Count="0"><Item Path="{track_path}">'
+                f'</Item></Entry></Entries>',
+                encoding="utf-8"
+            )
+            import_lastfm_json(export_path, db_path)
+
+            result = convert(
+                db_path=db_path,
+                library_path=library_path,
+                playback_path=playback_path
+            )
+            output_xml = Path(result["output"]).read_text(encoding="utf-8")
+            self.assertEqual(result["updated"], 1)
+            self.assertEqual(result["unmatched"], 0)
+            self.assertIn('Count="1"', output_xml)
+
+    def test_migrates_v1_schema_and_merges_album_variants(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as directory:
+            db_path = Path(directory) / "scrobbles.db"
+            conn = sqlite3.connect(db_path)
+            try:
+                conn.executescript(
+                    """
+                    CREATE TABLE scrobbles (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        artist TEXT NOT NULL,
+                        album TEXT NOT NULL DEFAULT '',
+                        title TEXT NOT NULL,
+                        artist_key TEXT NOT NULL,
+                        album_key TEXT NOT NULL,
+                        title_key TEXT NOT NULL,
+                        uts INTEGER NOT NULL,
+                        source TEXT NOT NULL,
+                        imported_at TEXT NOT NULL,
+                        UNIQUE (artist_key, album_key, title_key, uts)
+                    );
+                    CREATE TABLE player_stats (
+                        artist_key TEXT NOT NULL,
+                        album_key TEXT NOT NULL,
+                        title_key TEXT NOT NULL,
+                        artist TEXT NOT NULL,
+                        album TEXT NOT NULL DEFAULT '',
+                        title TEXT NOT NULL,
+                        playcount INTEGER NOT NULL,
+                        lastplayed INTEGER,
+                        updated_at TEXT NOT NULL,
+                        PRIMARY KEY (artist_key, album_key, title_key)
+                    );
+                    """
+                )
+                conn.executemany(
+                    "INSERT INTO scrobbles (artist, album, title, artist_key,"
+                    " album_key, title_key, uts, source, imported_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    [
+                        ("Band", "", "Tune", "band", "", "tune", 100,
+                         "manual", "2026-01-01T00:00:00+00:00"),
+                        ("Band", "Record", "Tune", "band", "record", "tune",
+                         100, "lastfm", "2026-01-01T00:00:00+00:00"),
+                        ("Band", "", "Tune", "band", "", "tune", 200,
+                         "manual", "2026-01-01T00:00:00+00:00"),
+                    ],
+                )
+                conn.executemany(
+                    "INSERT INTO player_stats (artist_key, album_key,"
+                    " title_key, artist, album, title, playcount,"
+                    " lastplayed, updated_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    [
+                        ("band", "albuma", "tune", "Band", "Album A",
+                         "Tune", 3, 500, "2026-01-01T00:00:00+00:00"),
+                        ("band", "albumb", "tune", "Band", "Album B",
+                         "Tune", 5, 400, "2026-01-02T00:00:00+00:00"),
+                    ],
+                )
+                conn.execute("PRAGMA user_version = 1")
+                conn.commit()
+            finally:
+                conn.close()
+
+            conn = connect(db_path)
+            try:
+                version = conn.execute("PRAGMA user_version").fetchone()[0]
+                columns = {
+                    row[1] for row in conn.execute(
+                        "PRAGMA table_info(scrobbles)"
+                    )
+                }
+                scrobble_rows = conn.execute(
+                    "SELECT uts, album, source FROM scrobbles"
+                    " ORDER BY uts"
+                ).fetchall()
+                player_rows = conn.execute(
+                    "SELECT album, playcount, lastplayed FROM player_stats"
+                ).fetchall()
+            finally:
+                conn.close()
+
+            self.assertEqual(version, 2)
+            self.assertNotIn("album_key", columns)
+            self.assertEqual(
+                scrobble_rows,
+                [(100, "Record", "lastfm"), (200, "", "manual")]
+            )
+            self.assertEqual(player_rows, [("Album B", 5, 500)])
+
+            stats = load_stats(db_path)
+            track = stats["band|tune"]
+            self.assertEqual(track["count"], 5)
+            self.assertEqual(track["last"], 500)
 
 
 class TrackNameNormalizationTests(unittest.TestCase):

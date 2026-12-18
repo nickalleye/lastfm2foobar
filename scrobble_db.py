@@ -5,7 +5,8 @@ The database is the single source of truth for the pipeline:
 - raw Last.fm JSON exports are imported into ``scrobbles``
 - manually added scrobbles are stored there with ``source='manual'``
 - a raw export always wins over a manual scrobble with the same
-  (artist, album, title, uts) key
+  (artist, title, uts) key; album is stored as metadata only and never
+  affects track identity
 - statistics reported by players (foobar2000 / Strawberry) are stored in
   ``player_stats`` and merged with the scrobble history on read
 
@@ -23,7 +24,7 @@ from converter import normalize, parse_custom_scrobbles
 
 
 SCROBBLE_DB = "scrobbles.db"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS scrobbles (
@@ -32,23 +33,21 @@ CREATE TABLE IF NOT EXISTS scrobbles (
     album TEXT NOT NULL DEFAULT '',
     title TEXT NOT NULL,
     artist_key TEXT NOT NULL,
-    album_key TEXT NOT NULL,
     title_key TEXT NOT NULL,
     uts INTEGER NOT NULL,
     source TEXT NOT NULL,
     imported_at TEXT NOT NULL,
-    UNIQUE (artist_key, album_key, title_key, uts)
+    UNIQUE (artist_key, title_key, uts)
 );
 
 CREATE INDEX IF NOT EXISTS idx_scrobbles_track
-    ON scrobbles (artist_key, album_key, title_key);
+    ON scrobbles (artist_key, title_key);
 
 CREATE INDEX IF NOT EXISTS idx_scrobbles_uts
     ON scrobbles (uts);
 
 CREATE TABLE IF NOT EXISTS player_stats (
     artist_key TEXT NOT NULL,
-    album_key TEXT NOT NULL,
     title_key TEXT NOT NULL,
     artist TEXT NOT NULL,
     album TEXT NOT NULL DEFAULT '',
@@ -56,7 +55,7 @@ CREATE TABLE IF NOT EXISTS player_stats (
     playcount INTEGER NOT NULL,
     lastplayed INTEGER,
     updated_at TEXT NOT NULL,
-    PRIMARY KEY (artist_key, album_key, title_key)
+    PRIMARY KEY (artist_key, title_key)
 );
 """
 
@@ -74,16 +73,149 @@ def _text(value):
     return ""
 
 
-def _track_keys(artist, album, title):
+def _track_keys(artist, title):
     return (
         normalize(artist),
-        normalize(album),
         normalize(title),
     )
 
 
-def _combined_key(artist_key, album_key, title_key):
-    return "|".join((artist_key, album_key, title_key))
+def _combined_key(artist_key, title_key):
+    return "|".join((artist_key, title_key))
+
+
+def _table_exists(conn, table_name):
+    return conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+        (table_name,),
+    ).fetchone() is not None
+
+
+def _needs_album_key_migration(conn):
+    if not _table_exists(conn, "scrobbles"):
+        return False
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(scrobbles)")}
+    return "album_key" in columns
+
+
+def _migrate_album_keys(conn):
+    """Collapse schema v1 (album-aware keys) into album-agnostic v2.
+
+    Scrobbles that differ only by album are merged into one row (a Last.fm
+    row wins over a manual one). Player statistics rows with the same
+    artist/title are merged by taking the higher play count and the newest
+    last-played timestamp.
+    """
+    with conn:
+        conn.execute("DROP TABLE IF EXISTS scrobbles_v2")
+        conn.execute(
+            """
+            CREATE TABLE scrobbles_v2 (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                artist TEXT NOT NULL,
+                album TEXT NOT NULL DEFAULT '',
+                title TEXT NOT NULL,
+                artist_key TEXT NOT NULL,
+                title_key TEXT NOT NULL,
+                uts INTEGER NOT NULL,
+                source TEXT NOT NULL,
+                imported_at TEXT NOT NULL,
+                UNIQUE (artist_key, title_key, uts)
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO scrobbles_v2 (
+                id, artist, album, title,
+                artist_key, title_key, uts, source, imported_at
+            )
+            SELECT id, artist, album, title,
+                   artist_key, title_key, uts, source, imported_at
+            FROM scrobbles
+            ORDER BY
+                CASE source WHEN 'lastfm' THEN 0 ELSE 1 END,
+                CASE WHEN album <> '' THEN 0 ELSE 1 END,
+                id
+            """
+        )
+        conn.execute("DROP TABLE scrobbles")
+        conn.execute("ALTER TABLE scrobbles_v2 RENAME TO scrobbles")
+
+        if _table_exists(conn, "player_stats"):
+            aggregated = {}
+            rows = conn.execute(
+                """
+                SELECT artist_key, title_key, artist, album, title,
+                       playcount, lastplayed, updated_at
+                FROM player_stats
+                """
+            ).fetchall()
+            for (
+                artist_key, title_key, artist, album, title,
+                playcount, lastplayed, updated_at
+            ) in rows:
+                key = (artist_key, title_key)
+                entry = aggregated.get(key)
+                if entry is None:
+                    aggregated[key] = {
+                        "artist_key": artist_key,
+                        "title_key": title_key,
+                        "artist": artist,
+                        "album": album,
+                        "title": title,
+                        "playcount": playcount or 0,
+                        "lastplayed": lastplayed,
+                        "updated_at": updated_at,
+                    }
+                    continue
+                if (playcount or 0) > entry["playcount"]:
+                    entry["artist"] = artist
+                    entry["album"] = album
+                    entry["title"] = title
+                    entry["playcount"] = playcount or 0
+                if lastplayed is not None and (
+                    entry["lastplayed"] is None
+                    or lastplayed > entry["lastplayed"]
+                ):
+                    entry["lastplayed"] = lastplayed
+                if updated_at and (
+                    not entry["updated_at"] or updated_at > entry["updated_at"]
+                ):
+                    entry["updated_at"] = updated_at
+            conn.execute("DROP TABLE player_stats")
+            conn.execute(
+                """
+                CREATE TABLE player_stats (
+                    artist_key TEXT NOT NULL,
+                    title_key TEXT NOT NULL,
+                    artist TEXT NOT NULL,
+                    album TEXT NOT NULL DEFAULT '',
+                    title TEXT NOT NULL,
+                    playcount INTEGER NOT NULL,
+                    lastplayed INTEGER,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (artist_key, title_key)
+                )
+                """
+            )
+            conn.executemany(
+                """
+                INSERT INTO player_stats (
+                    artist_key, title_key, artist, album, title,
+                    playcount, lastplayed, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    (
+                        row["artist_key"], row["title_key"],
+                        row["artist"], row["album"], row["title"],
+                        row["playcount"], row["lastplayed"],
+                        row["updated_at"],
+                    )
+                    for row in aggregated.values()
+                ],
+            )
 
 
 def connect(db_path):
@@ -92,6 +224,8 @@ def connect(db_path):
     if db_path != ":memory:":
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(db_path)
+    if _needs_album_key_migration(conn):
+        _migrate_album_keys(conn)
     conn.executescript(SCHEMA)
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     return conn
@@ -137,7 +271,8 @@ def import_lastfm_json(json_path, db_path, progress_callback=None):
     """Import a raw (or cleaned) Last.fm export into the scrobble database.
 
     Importing is idempotent. A Last.fm scrobble always overwrites a manual
-    scrobble with the same (artist, album, title, uts) key.
+    scrobble with the same (artist, title, uts) key; the album is stored
+    only as metadata.
     """
     def log(message):
         if progress_callback is not None:
@@ -169,20 +304,18 @@ def import_lastfm_json(json_path, db_path, progress_callback=None):
                 parsed = _parse_export_track(track)
                 if parsed is not None:
                     artist, album, title, uts = parsed
-                    artist_key, album_key, title_key = _track_keys(
-                        artist, album, title
-                    )
+                    artist_key, title_key = _track_keys(artist, title)
                     cur.execute(
                         """
                         INSERT OR IGNORE INTO scrobbles (
                             artist, album, title,
-                            artist_key, album_key, title_key,
+                            artist_key, title_key,
                             uts, source, imported_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'lastfm', ?)
+                        ) VALUES (?, ?, ?, ?, ?, ?, 'lastfm', ?)
                         """,
                         (
                             artist, album, title,
-                            artist_key, album_key, title_key,
+                            artist_key, title_key,
                             uts, imported_at,
                         ),
                     )
@@ -194,13 +327,13 @@ def import_lastfm_json(json_path, db_path, progress_callback=None):
                             UPDATE scrobbles
                             SET artist = ?, album = ?, title = ?,
                                 source = 'lastfm', imported_at = ?
-                            WHERE artist_key = ? AND album_key = ?
-                              AND title_key = ? AND uts = ?
+                            WHERE artist_key = ? AND title_key = ?
+                              AND uts = ?
                               AND source <> 'lastfm'
                             """,
                             (
                                 artist, album, title, imported_at,
-                                artist_key, album_key, title_key, uts,
+                                artist_key, title_key, uts,
                             ),
                         )
                         if cur.rowcount:
@@ -254,20 +387,18 @@ def add_manual_scrobbles(db_path, text, now=None):
                     uts = int(track["date"]["uts"])
                 except (KeyError, TypeError, ValueError):
                     continue
-                artist_key, album_key, title_key = _track_keys(
-                    artist, album, title
-                )
+                artist_key, title_key = _track_keys(artist, title)
                 cur.execute(
                     """
                     INSERT OR IGNORE INTO scrobbles (
                         artist, album, title,
-                        artist_key, album_key, title_key,
+                        artist_key, title_key,
                         uts, source, imported_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'manual', ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, 'manual', ?)
                     """,
                     (
                         artist, album, title,
-                        artist_key, album_key, title_key,
+                        artist_key, title_key,
                         uts, imported_at,
                     ),
                 )
@@ -290,15 +421,15 @@ def _upsert_player_records(conn, records):
     updated_at = _now()
     cur = conn.cursor()
     with conn:
-        for (artist_key, album_key, title_key), record in records.items():
+        for (artist_key, title_key), record in records.items():
             cur.execute(
                 """
                 INSERT INTO player_stats (
-                    artist_key, album_key, title_key,
+                    artist_key, title_key,
                     artist, album, title,
                     playcount, lastplayed, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT (artist_key, album_key, title_key) DO UPDATE SET
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (artist_key, title_key) DO UPDATE SET
                     artist = excluded.artist,
                     album = excluded.album,
                     title = excluded.title,
@@ -307,7 +438,7 @@ def _upsert_player_records(conn, records):
                     updated_at = excluded.updated_at
                 """,
                 (
-                    artist_key, album_key, title_key,
+                    artist_key, title_key,
                     record["artist"], record["album"], record["title"],
                     record["playcount"], record["lastplayed"], updated_at,
                 ),
@@ -372,7 +503,7 @@ def merge_foobar_stats(db_path, library_path, playback_path,
                     break
 
         artist, album, title = info
-        keys = _track_keys(artist, album, title)
+        keys = _track_keys(artist, title)
         existing = records.get(keys)
         if existing is None or playcount > existing["playcount"]:
             records[keys] = {
@@ -433,7 +564,7 @@ def merge_strawberry_stats(db_path, strawberry_db_path,
         artist = artist or ""
         album = album or ""
         title = title or ""
-        keys = _track_keys(artist, album, title)
+        keys = _track_keys(artist, title)
         existing = records.get(keys)
         if existing is None or playcount > existing["playcount"]:
             records[keys] = {
@@ -477,14 +608,14 @@ def load_stats(db_path):
         cur = conn.cursor()
         cur.execute(
             """
-            SELECT artist_key, album_key, title_key,
+            SELECT artist_key, title_key,
                    COUNT(*), MIN(uts), MAX(uts)
             FROM scrobbles
-            GROUP BY artist_key, album_key, title_key
+            GROUP BY artist_key, title_key
             """
         )
-        for artist_key, album_key, title_key, count, first, last in cur:
-            key = _combined_key(artist_key, album_key, title_key)
+        for artist_key, title_key, count, first, last in cur:
+            key = _combined_key(artist_key, title_key)
             stats[key] = {
                 "count": count,
                 "first": first,
@@ -493,12 +624,12 @@ def load_stats(db_path):
 
         cur.execute(
             """
-            SELECT artist_key, album_key, title_key, playcount, lastplayed
+            SELECT artist_key, title_key, playcount, lastplayed
             FROM player_stats
             """
         )
-        for artist_key, album_key, title_key, playcount, lastplayed in cur:
-            key = _combined_key(artist_key, album_key, title_key)
+        for artist_key, title_key, playcount, lastplayed in cur:
+            key = _combined_key(artist_key, title_key)
             entry = stats.get(key)
             if entry is None:
                 entry = {

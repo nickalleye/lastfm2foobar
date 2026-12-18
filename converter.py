@@ -24,8 +24,7 @@ import json
 import re
 import unicodedata
 from html import unescape
-from collections import defaultdict
-from datetime import datetime, timedelta, UTC
+from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import unquote_plus, urlsplit
 
@@ -594,14 +593,22 @@ def make_key(
         normalize(track_title)
     ])
 
+
+def make_track_key(artist_name, track_title):
+    """Album-agnostic track identity: artist + title only."""
+    return "|".join([
+        normalize(artist_name),
+        normalize(track_title)
+    ])
+
 def unix_to_filetime(unix_ts):
     return str((int(unix_ts) + 11644473600) * 10000000)
 
 
 def unix_to_friendly(unix_ts):
+    """Format a unix timestamp as local time for display."""
     return datetime.fromtimestamp(
-        int(unix_ts),
-        UTC
+        int(unix_ts)
     ).strftime("%Y-%m-%d %H:%M:%S")
 
 
@@ -641,7 +648,6 @@ def convert(
     log("Loading library...")
 
     library_entries = []
-    library_albums_by_track = defaultdict(set)
     with library_path.open("r", encoding="utf-8", errors="ignore") as f:
         for line in f:
             parts = line.rstrip().split("|")
@@ -657,34 +663,12 @@ def convert(
                 continue
 
             library_entries.append((path, artist, album, title, year))
-            if album:
-                artist_title_key = (
-                    normalize(artist),
-                    normalize(title)
-                )
-                library_albums_by_track[artist_title_key].add(
-                    normalize(album)
-                )
 
     library = {}
     unmatched_library_tracks = []
     for path, artist, album, title, year in library_entries:
-        key = make_key(artist, album, title)
+        key = make_track_key(artist, title)
         track_stats = stats.get(key)
-        albumless_stats = stats.get(make_key(artist, "", title))
-        artist_title_key = (normalize(artist), normalize(title))
-        if (
-            albumless_stats
-            and len(library_albums_by_track[artist_title_key]) == 1
-        ):
-            if track_stats:
-                track_stats = {
-                    "count": track_stats["count"] + albumless_stats["count"],
-                    "first": min(track_stats["first"], albumless_stats["first"]),
-                    "last": max(track_stats["last"], albumless_stats["last"]),
-                }
-            else:
-                track_stats = albumless_stats
 
         library[path] = {
             "stats": track_stats,
@@ -850,7 +834,7 @@ def convert(
             latest_track += f" ({latest_scrobble['album']})"
         latest_section.append(
             f"{latest_track} at "
-            f"{unix_to_friendly(latest_scrobble['uts'])} UTC"
+            f"{unix_to_friendly(latest_scrobble['uts'])}"
         )
 
     separator = "=" * 72
