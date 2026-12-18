@@ -2,85 +2,32 @@
 # Version: 2.0.0
 APP_VERSION = "2.0.0"
 
-import sys
 import os
 import re
 import html
-import json
 import tkinter as tk
-from tkinter import filedialog
+from tkinter import messagebox
 from datetime import datetime
-from queue import Empty, Queue
-from threading import Thread
 
 from converter import convert as run_conversion
+from gui_common import (
+    CUSTOM_HELP_TEXT,
+    add_pasted_scrobbles_ui,
+    application_directory,
+    application_resource_path,
+    browse_for_file,
+    get_latest_json_entry,
+    get_latest_scrobble_db_entry,
+    handle_ctrl_keys,
+    run_background_task,
+    show_context_menu,
+)
 from scrobble_db import (
     SCROBBLE_DB,
-    add_manual_scrobbles,
     get_latest_scrobble,
     import_lastfm_json,
     merge_foobar_stats,
 )
-
-
-def application_directory():
-    if getattr(sys, "frozen", False):
-        return os.path.dirname(os.path.abspath(sys.executable))
-    return os.path.dirname(os.path.abspath(__file__))
-
-
-def application_resource_path(filename):
-    resource_directory = getattr(
-        sys,
-        "_MEIPASS",
-        os.path.dirname(os.path.abspath(__file__))
-    )
-    return os.path.join(resource_directory, filename)
-
-
-def browse_for_file(variable, title, filetypes):
-    path = filedialog.askopenfilename(
-        title=title,
-        filetypes=filetypes
-    )
-    if path:
-        variable.set(os.path.normpath(path))
-
-
-def handle_ctrl_keys(event):
-    if event.state & 0x4:
-        if event.keycode == 67:      # physical C
-            event.widget.event_generate("<<Copy>>")
-            return "break"
-        elif event.keycode == 86:    # physical V
-            event.widget.event_generate("<<Paste>>")
-            return "break"
-
-
-def show_context_menu(event):
-    widget = event.widget
-    menu = tk.Menu(widget, tearoff=0)
-    menu.add_command(
-        label="Cut",
-        command=lambda: widget.event_generate("<<Cut>>")
-    )
-    menu.add_command(
-        label="Copy",
-        command=lambda: widget.event_generate("<<Copy>>")
-    )
-    menu.add_command(
-        label="Paste",
-        command=lambda: widget.event_generate("<<Paste>>")
-    )
-    menu.add_separator()
-    menu.add_command(
-        label="Select All",
-        command=lambda: widget.event_generate("<<SelectAll>>")
-    )
-    try:
-        menu.tk_popup(event.x_root, event.y_root)
-    finally:
-        menu.grab_release()
 
 
 def convert():
@@ -108,69 +55,63 @@ def convert():
         output_box.insert(tk.END, "\n".join(issues))
         return
 
-    output_box.insert(tk.END, "Starting conversion...\n\n")
-    convert_button.config(state=tk.DISABLED)
-    import_button.config(state=tk.DISABLED)
-    add_button.config(state=tk.DISABLED)
-    sync_button.config(state=tk.DISABLED)
-    ok_button.config(state=tk.DISABLED)
+    try:
+        source_latest = get_latest_scrobble(
+            selected_files["Scrobble database"]
+        )
+        source_uts = source_latest["uts"] if source_latest else None
+        target_uts = get_latest_xml_timestamp(
+            selected_files["Playback Statistics XML"]
+        )
+    except Exception:
+        source_uts = None
+        target_uts = None
 
-    messages = Queue()
-
-    def report(message):
-        messages.put(("log", message))
-
-    def run():
-        try:
-            run_conversion(
-                db_path=selected_files["Scrobble database"],
-                library_path=selected_files["Library export"],
-                playback_path=selected_files["Playback Statistics XML"],
-                progress_callback=report
+    if (
+        source_uts is not None
+        and target_uts is not None
+        and target_uts > source_uts
+    ):
+        source_time = datetime.fromtimestamp(source_uts).strftime(
+            "%Y-%m-%d %H:%M:%S"
+        )
+        target_time = datetime.fromtimestamp(target_uts).strftime(
+            "%Y-%m-%d %H:%M:%S"
+        )
+        proceed = messagebox.askyesno(
+            "Confirm conversion",
+            "The foobar2000 XML has a newer play than the local DB.\n\n"
+            f"Local DB latest: {source_time}\n"
+            f"Foobar XML latest: {target_time}\n\n"
+            "Converting may overwrite newer player data with older data.\n"
+            "Continue anyway?",
+            default=messagebox.NO,
+            parent=root
+        )
+        if not proceed:
+            output_box.delete("1.0", tk.END)
+            output_box.insert(
+                tk.END,
+                "Conversion cancelled: the local DB is older than the "
+                "foobar2000 XML."
             )
-        except Exception as e:
-            messages.put(("error", str(e)))
-        finally:
-            messages.put(("finished", None))
+            return
 
-    worker = Thread(target=run)
-    worker.start()
-    failed = False
+    output_box.insert(tk.END, "Starting conversion...\n\n")
+    run_background_task(
+        root,
+        output_box,
+        action_buttons,
+        lambda report: run_conversion(
+            db_path=selected_files["Scrobble database"],
+            library_path=selected_files["Library export"],
+            playback_path=selected_files["Playback Statistics XML"],
+            progress_callback=report
+        ),
+        "Conversion failed",
+        success_message=lambda result: "✅ Conversion completed successfully."
+    )
 
-    def update_output():
-        nonlocal failed
-
-        try:
-            while True:
-                message_type, message = messages.get_nowait()
-
-                if message_type == "log":
-                    follow_output = output_box.yview()[1] >= 0.999
-                    output_box.insert(tk.END, message + "\n")
-                    if follow_output:
-                        output_box.see(tk.END)
-                elif message_type == "error":
-                    failed = True
-                    output_box.insert(tk.END, f"\n❌ Conversion failed:\n{message}")
-                elif message_type == "finished":
-                    if not failed:
-                        output_box.insert(
-                            tk.END,
-                            "\n✅ Conversion completed successfully."
-                        )
-                    convert_button.config(state=tk.NORMAL)
-                    import_button.config(state=tk.NORMAL)
-                    add_button.config(state=tk.NORMAL)
-                    sync_button.config(state=tk.NORMAL)
-                    ok_button.config(state=tk.NORMAL)
-                    output_box.see(tk.END)
-                    return
-        except Empty:
-            pass
-
-        root.after(100, update_output)
-
-    root.after(100, update_output)
 
 
 def import_json():
@@ -187,78 +128,25 @@ def import_json():
 
     output_box.delete("1.0", tk.END)
     output_box.insert(tk.END, "Starting JSON import...\n\n")
-    convert_button.config(state=tk.DISABLED)
-    import_button.config(state=tk.DISABLED)
-    add_button.config(state=tk.DISABLED)
-    sync_button.config(state=tk.DISABLED)
-    ok_button.config(state=tk.DISABLED)
+    run_background_task(
+        root,
+        output_box,
+        action_buttons,
+        lambda report: import_lastfm_json(
+            source_path,
+            db_value,
+            progress_callback=report
+        ),
+        "JSON import failed",
+        success_message=lambda result: (
+            f"✅ Import finished.\n"
+            f"New: {result.get('inserted', 0):,}, "
+            f"updated: {result.get('overwritten', 0):,}, "
+            f"unchanged: {result.get('skipped', 0):,}.\n"
+            f"Database: {os.path.normpath(db_value)}\n"
+        )
+    )
 
-    messages = Queue()
-
-    def report(message):
-        messages.put(("log", message))
-
-    def run():
-        try:
-            result = import_lastfm_json(
-                source_path,
-                db_value,
-                progress_callback=report
-            )
-            messages.put(("result", result))
-        except Exception as error:
-            messages.put(("error", str(error)))
-        finally:
-            messages.put(("finished", None))
-
-    worker = Thread(target=run)
-    worker.start()
-    failed = False
-    result = {}
-
-    def update_output():
-        nonlocal failed, result
-
-        try:
-            while True:
-                message_type, message = messages.get_nowait()
-
-                if message_type == "log":
-                    follow_output = output_box.yview()[1] >= 0.999
-                    output_box.insert(tk.END, message + "\n")
-                    if follow_output:
-                        output_box.see(tk.END)
-                elif message_type == "result":
-                    result = message
-                elif message_type == "error":
-                    failed = True
-                    output_box.insert(
-                        tk.END,
-                        f"\n❌ JSON import failed:\n{message}"
-                    )
-                elif message_type == "finished":
-                    if not failed:
-                        output_box.insert(
-                            tk.END,
-                            f"\n✅ Import finished.\n"
-                            f"New: {result.get('inserted', 0):,}, "
-                            f"updated: {result.get('overwritten', 0):,}, "
-                            f"unchanged: {result.get('skipped', 0):,}.\n"
-                            f"Database: {os.path.normpath(db_value)}\n"
-                        )
-                    convert_button.config(state=tk.NORMAL)
-                    import_button.config(state=tk.NORMAL)
-                    add_button.config(state=tk.NORMAL)
-                    sync_button.config(state=tk.NORMAL)
-                    ok_button.config(state=tk.NORMAL)
-                    output_box.see(tk.END)
-                    return
-        except Empty:
-            pass
-
-        root.after(100, update_output)
-
-    root.after(100, update_output)
 
 
 def sync_player():
@@ -280,168 +168,66 @@ def sync_player():
 
     output_box.delete("1.0", tk.END)
     output_box.insert(tk.END, "Reading foobar2000 statistics...\n\n")
-    convert_button.config(state=tk.DISABLED)
-    import_button.config(state=tk.DISABLED)
-    add_button.config(state=tk.DISABLED)
-    sync_button.config(state=tk.DISABLED)
-    ok_button.config(state=tk.DISABLED)
-
-    messages = Queue()
-
-    def report(message):
-        messages.put(("log", message))
-
-    def run():
-        try:
-            result = merge_foobar_stats(
-                db_value,
-                library_value,
-                playback_value,
-                progress_callback=report
-            )
-            messages.put(("result", result))
-        except Exception as error:
-            messages.put(("error", str(error)))
-        finally:
-            messages.put(("finished", None))
-
-    worker = Thread(target=run)
-    worker.start()
-    failed = False
-    result = {}
-
-    def update_output():
-        nonlocal failed, result
-
-        try:
-            while True:
-                message_type, message = messages.get_nowait()
-
-                if message_type == "log":
-                    follow_output = output_box.yview()[1] >= 0.999
-                    output_box.insert(tk.END, message + "\n")
-                    if follow_output:
-                        output_box.see(tk.END)
-                elif message_type == "result":
-                    result = message
-                elif message_type == "error":
-                    failed = True
-                    output_box.insert(
-                        tk.END,
-                        f"\n❌ Player sync failed:\n{message}"
-                    )
-                elif message_type == "finished":
-                    if not failed:
-                        output_box.insert(
-                            tk.END,
-                            f"\n✅ Player statistics updated "
-                            f"({result.get('updated', 0):,} tracks).\n"
-                        )
-                    convert_button.config(state=tk.NORMAL)
-                    import_button.config(state=tk.NORMAL)
-                    add_button.config(state=tk.NORMAL)
-                    sync_button.config(state=tk.NORMAL)
-                    ok_button.config(state=tk.NORMAL)
-                    output_box.see(tk.END)
-                    return
-        except Empty:
-            pass
-
-        root.after(100, update_output)
-
-    root.after(100, update_output)
-
-
-def add_pasted_scrobbles():
-    pasted_text = custom_input_box.get("1.0", "end-1c")
-    if not pasted_text.strip():
-        custom_status.config(text="Paste scrobbles into the text box first.")
-        return
-
-    db_value = db_path.get().strip()
-    if not db_value:
-        custom_status.config(text="Select a Scrobble database path first.")
-        return
-
-    try:
-        result = add_manual_scrobbles(db_value, pasted_text)
-    except (OSError, ValueError) as error:
-        custom_status.config(text=f"Could not add scrobbles:\n{error}")
-        return
-
-    normalized_db_path = os.path.normpath(db_value)
-    custom_status.config(
-        text=(
-            f"Added {result['inserted']:,} scrobbles "
-            f"({result['skipped']:,} already present).\n"
-            f"Database: {normalized_db_path}"
+    run_background_task(
+        root,
+        output_box,
+        action_buttons,
+        lambda report: merge_foobar_stats(
+            db_value,
+            library_value,
+            playback_value,
+            progress_callback=report
+        ),
+        "Player sync failed",
+        success_message=lambda result: (
+            f"✅ Player statistics updated "
+            f"({result.get('updated', 0):,} tracks).\n"
         )
     )
 
 
-def get_latest_json_entry(json_path):
-    if not json_path or not os.path.isfile(json_path):
-        return "No Last.fm JSON selected."
 
+def add_pasted_scrobbles():
+    add_pasted_scrobbles_ui(custom_input_box, custom_status, db_path)
+
+
+
+def _read_latest_xml_entry(xml_path):
+    with open(xml_path, "r", encoding="utf-8", errors="ignore") as f:
+        xml_text = f.read()
+
+    entries = re.findall(
+        r'<Entry\s+([^>]*?)>\s*<Item Path="([^"]+)"></Item>',
+        xml_text,
+        flags=re.DOTALL
+    )
+    latest_time = 0
+    latest_path = None
+    for attrs, path in entries:
+        # Look for LastPlayed, fallback to FirstPlayed
+        time_match = re.search(r'LastPlayed="(\d+)"', attrs)
+        if not time_match:
+            time_match = re.search(r'FirstPlayed="(\d+)"', attrs)
+        if time_match:
+            filetime = int(time_match.group(1))
+            # Convert Windows FILETIME to Unix timestamp
+            unix_ts = (filetime // 10000000) - 11644473600
+            if unix_ts > latest_time:
+                latest_time = unix_ts
+                latest_path = path
+    return entries, latest_time, latest_path
+
+
+def get_latest_xml_timestamp(xml_path):
+    if not xml_path or not os.path.isfile(xml_path):
+        return None
     try:
-        with open(json_path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-
-        if not isinstance(data, list):
-            return "Invalid JSON format."
-
-        all_tracks = []
-        for group in data:
-            if isinstance(group, dict) and isinstance(group.get("track"), list):
-                all_tracks.extend(group["track"])
-
-        latest = next(
-            (
-                t for t in all_tracks
-                if isinstance(t, dict)
-                and t.get("date")
-                and t.get("name")
-            ),
-            None
-        )
-        if latest is None:
-            return "No dated tracks found in JSON."
-
-        artist = latest.get("artist", {}).get("#text", "")
-        title = latest.get("name", "")
-        date_info = latest["date"]
-        try:
-            date_text = datetime.fromtimestamp(
-                int(date_info["uts"])
-            ).strftime("%Y-%m-%d %H:%M:%S")
-        except (KeyError, TypeError, ValueError):
-            date_text = date_info.get("#text", "")
-
-        track_info = " - ".join(v for v in (artist, title) if v)
-        return f"Latest entry (json): {track_info} | {date_text}"
-
-    except Exception as e:
-        return f"Error reading JSON: {e}"
-
-
-def get_latest_scrobble_db_entry(db_path):
-    if not db_path or not os.path.isfile(db_path):
-        return "No Scrobble database selected."
-
-    try:
-        latest = get_latest_scrobble(db_path)
-        if latest is None:
-            return "No scrobbles found in scrobble DB."
-
-        local_dt = datetime.fromtimestamp(latest["uts"])
-        friendly_time = local_dt.strftime("%Y-%m-%d %H:%M:%S")
-        track_info = " - ".join(
-            v for v in (latest["artist"], latest["title"]) if v
-        )
-        return f"Latest entry (local DB): {track_info} | {friendly_time}"
-
-    except Exception as e:
-        return f"Error reading scrobble DB: {e}"
+        entries, latest_time, latest_path = _read_latest_xml_entry(xml_path)
+    except Exception:
+        return None
+    if not entries or latest_path is None:
+        return None
+    return latest_time
 
 
 def get_latest_xml_entry(xml_path):
@@ -449,37 +235,10 @@ def get_latest_xml_entry(xml_path):
         return "No Playback Statistics XML selected."
 
     try:
-        with open(xml_path, "r", encoding="utf-8", errors="ignore") as f:
-            xml_text = f.read()
-
-        # Find all entries and capture attributes and paths
-        entries = re.findall(
-            r'<Entry\s+([^>]*?)>\s*<Item Path="([^"]+)"></Item>',
-            xml_text,
-            flags=re.DOTALL
-        )
+        entries, latest_time, latest_path = _read_latest_xml_entry(xml_path)
         if not entries:
             return "No entries found in the XML."
-
-        latest_time = 0
-        latest_path = None
-
-        for attrs, path in entries:
-            # Look for LastPlayed, fallback to FirstPlayed
-            time_match = re.search(r'LastPlayed="(\d+)"', attrs)
-            if not time_match:
-                time_match = re.search(r'FirstPlayed="(\d+)"', attrs)
-
-            if time_match:
-                filetime = int(time_match.group(1))
-                # Convert Windows FILETIME to Unix timestamp
-                unix_ts = (filetime // 10000000) - 11644473600
-
-                if unix_ts > latest_time:
-                    latest_time = unix_ts
-                    latest_path = path
-
-        if not latest_path:
+        if latest_path is None:
             return "No played tracks found in the XML."
 
         # Format local time from the Unix timestamp
@@ -487,25 +246,13 @@ def get_latest_xml_entry(xml_path):
         friendly_time = local_dt.strftime("%Y-%m-%d %H:%M:%S")
 
         # Extract filename from the path and decode XML entities (e.g., &apos;)
-        raw_name = os.path.basename(latest_path)
+        raw_name = latest_path.replace("\\", "/").rsplit("/", 1)[-1]
         track_name = html.unescape(os.path.splitext(raw_name)[0])
 
         return f"Latest entry (xml): {track_name} | {friendly_time}"
 
     except Exception as e:
         return f"Error reading XML: {e}"
-
-
-CUSTOM_HELP_TEXT = (
-    "Paste text copied from Last.fm, including a Markdown table or "
-    "plain-text list, or use either format below:\n"
-    "• One row: track title | artist | optional album | played-at time "
-    "(tab-separated rows work too).\n"
-    "• One block per scrobble: track title, artist, optional album, then "
-    "played-at time on separate lines.\n"
-    "Timestamps can be Last.fm dates, ISO dates, or relative times such "
-    "as “5 minutes ago”. Relative times use your current local time."
-)
 
 
 def refresh_latest_info():
@@ -712,16 +459,7 @@ custom_instructions = tk.Label(
     custom_panel,
     justify="left",
     anchor="w",
-    text=(
-        "Paste text copied from Last.fm, including a Markdown table or "
-        "plain-text list, or use either format below:\n"
-        "• One row: track title | artist | optional album | played-at time "
-        "(tab-separated rows work too).\n"
-        "• One block per scrobble: track title, artist, optional album, then "
-        "played-at time on separate lines.\n"
-        "Timestamps can be Last.fm dates, ISO dates, or relative times such "
-        "as “5 minutes ago”. Relative times use your current local time."
-    )
+    text=CUSTOM_HELP_TEXT
 )
 custom_instructions.pack(fill="x", pady=(0, 8))
 custom_panel.bind(
@@ -767,6 +505,14 @@ sync_button = tk.Button(
     width=22
 )
 sync_button.pack(side="left", padx=3)
+
+action_buttons = (
+    convert_button,
+    import_button,
+    add_button,
+    sync_button,
+    ok_button
+)
 
 custom_update_button = tk.Button(
     custom_buttons_frame,

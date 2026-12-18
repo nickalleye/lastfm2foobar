@@ -268,7 +268,7 @@ def _parse_export_track(track):
 
 
 def import_lastfm_json(json_path, db_path, progress_callback=None):
-    """Import a raw (or cleaned) Last.fm export into the scrobble database.
+    """Import a raw Last.fm export into the scrobble database.
 
     Importing is idempotent. A Last.fm scrobble always overwrites a manual
     scrobble with the same (artist, title, uts) key; the album is stored
@@ -505,7 +505,7 @@ def merge_foobar_stats(db_path, library_path, playback_path,
         artist, album, title = info
         keys = _track_keys(artist, title)
         existing = records.get(keys)
-        if existing is None or playcount > existing["playcount"]:
+        if existing is None:
             records[keys] = {
                 "artist": artist,
                 "album": album,
@@ -513,6 +513,17 @@ def merge_foobar_stats(db_path, library_path, playback_path,
                 "playcount": playcount,
                 "lastplayed": lastplayed,
             }
+            continue
+        if playcount > existing["playcount"]:
+            existing["artist"] = artist
+            existing["album"] = album
+            existing["title"] = title
+            existing["playcount"] = playcount
+        if lastplayed is not None and (
+            existing["lastplayed"] is None
+            or lastplayed > existing["lastplayed"]
+        ):
+            existing["lastplayed"] = lastplayed
 
     conn = connect(db_path)
     try:
@@ -566,7 +577,7 @@ def merge_strawberry_stats(db_path, strawberry_db_path,
         title = title or ""
         keys = _track_keys(artist, title)
         existing = records.get(keys)
-        if existing is None or playcount > existing["playcount"]:
+        if existing is None:
             records[keys] = {
                 "artist": artist,
                 "album": album,
@@ -574,6 +585,17 @@ def merge_strawberry_stats(db_path, strawberry_db_path,
                 "playcount": playcount,
                 "lastplayed": lastplayed,
             }
+            continue
+        if playcount > existing["playcount"]:
+            existing["artist"] = artist
+            existing["album"] = album
+            existing["title"] = title
+            existing["playcount"] = playcount
+        if lastplayed is not None and (
+            existing["lastplayed"] is None
+            or lastplayed > existing["lastplayed"]
+        ):
+            existing["lastplayed"] = lastplayed
 
     conn = connect(db_path)
     try:

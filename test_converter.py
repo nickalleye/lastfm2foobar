@@ -11,8 +11,6 @@ if hasattr(time, "tzset"):
     time.tzset()
 
 from converter import (
-    append_custom_scrobbles,
-    clean_lastfm_json,
     convert,
     normalize,
     parse_custom_scrobbles,
@@ -25,104 +23,6 @@ from scrobble_db import (
     merge_foobar_stats,
     merge_strawberry_stats,
 )
-
-
-class CleanLastfmJsonTests(unittest.TestCase):
-    def test_keeps_track_fields_and_removes_export_metadata(self):
-        with tempfile.TemporaryDirectory() as directory:
-            source_path = Path(directory) / "export.json"
-            output_path = Path(directory) / "clean.json"
-            source_data = [
-                {
-                    "track": [
-                        {
-                            "artist": {
-                                "#text": "Björk",
-                                "url": "https://example.test/artist",
-                                "mbid": "artist-id",
-                            },
-                            "album": {
-                                "#text": "Debut",
-                                "image": [{"#text": "cover.jpg"}],
-                            },
-                            "name": "Human Behaviour",
-                            "date": {
-                                "uts": "1234567890",
-                                "#text": "13 Feb 2009, 23:31",
-                            },
-                            "image": [{"#text": "track.jpg"}],
-                            "url": "https://example.test/track",
-                        }
-                    ],
-                    "total": 1,
-                },
-                {"track": [{"artist": {"#text": "Other"}, "name": "Song"}]},
-            ]
-            source_path.write_text(
-                json.dumps(source_data, ensure_ascii=False),
-                encoding="utf-8"
-            )
-            original_contents = source_path.read_text(encoding="utf-8")
-            progress_messages = []
-
-            count = clean_lastfm_json(
-                source_path,
-                output_path,
-                progress_callback=progress_messages.append
-            )
-
-            cleaned = json.loads(output_path.read_text(encoding="utf-8"))
-            self.assertEqual(count, 2)
-            self.assertEqual(progress_messages[0], "Loading Last.fm JSON...")
-            self.assertIn("Cleaning tracks: 2 / 2", progress_messages)
-            self.assertEqual(progress_messages[-1], "Saving cleaned JSON...")
-            self.assertEqual(
-                cleaned,
-                [
-                    {
-                        "track": [
-                            {
-                                "artist": {"#text": "Björk"},
-                                "album": {"#text": "Debut"},
-                                "name": "Human Behaviour",
-                                "date": {
-                                    "uts": "1234567890",
-                                    "#text": "13 Feb 2009, 23:31",
-                                },
-                            },
-                            {
-                                "artist": {"#text": "Other"},
-                                "name": "Song",
-                            },
-                        ]
-                    }
-                ]
-            )
-            self.assertEqual(
-                source_path.read_text(encoding="utf-8"),
-                original_contents
-            )
-
-    def test_refuses_to_overwrite_source(self):
-        with tempfile.TemporaryDirectory() as directory:
-            source_path = Path(directory) / "export.json"
-            source_path.write_text("[]", encoding="utf-8")
-
-            with self.assertRaisesRegex(ValueError, "different output file"):
-                clean_lastfm_json(source_path, source_path)
-
-            self.assertEqual(source_path.read_text(encoding="utf-8"), "[]")
-
-    def test_rejects_non_list_export(self):
-        with tempfile.TemporaryDirectory() as directory:
-            source_path = Path(directory) / "export.json"
-            output_path = Path(directory) / "clean.json"
-            source_path.write_text("{}", encoding="utf-8")
-
-            with self.assertRaisesRegex(ValueError, "contain a list"):
-                clean_lastfm_json(source_path, output_path)
-
-            self.assertFalse(output_path.exists())
 
 
 class CustomScrobbleTests(unittest.TestCase):
@@ -250,51 +150,6 @@ class CustomScrobbleTests(unittest.TestCase):
             tracks[0]["date"]["uts"],
             str(expected_timestamp)
         )
-
-    def test_appends_tracks_to_a_custom_copy_without_changing_source(self):
-        with tempfile.TemporaryDirectory() as directory:
-            source_path = Path(directory) / "clean.json"
-            output_path = Path(directory) / "clean_custom.json"
-            source_contents = (
-                "[\n"
-                "    {\n"
-                '        "track": [\n'
-                '            {"name": "Existing"}\n'
-                "        ]\n"
-                "    }\n"
-                "]\n"
-            )
-            source_path.write_text(source_contents, encoding="utf-8")
-
-            count = append_custom_scrobbles(
-                source_path,
-                output_path,
-                "Added song | Added artist | Added album | "
-                "2026-12-11T13:15:00Z"
-            )
-
-            result = json.loads(output_path.read_text(encoding="utf-8"))
-            self.assertEqual(count, 1)
-            self.assertEqual(
-                result[0]["track"][0],
-                {
-                    "artist": {"#text": "Added artist"},
-                    "name": "Added song",
-                    "album": {"#text": "Added album"},
-                    "date": {
-                        "uts": "1796994900",
-                        "#text": "11 Dec 2026, 13:15",
-                    },
-                }
-            )
-            self.assertEqual(result[0]["track"][1], {"name": "Existing"})
-            self.assertTrue(
-                output_path.read_text(encoding="utf-8").startswith("[\n    {")
-            )
-            self.assertEqual(
-                source_path.read_text(encoding="utf-8"),
-                source_contents
-            )
 
     def test_custom_scrobbles_update_playback_xml_and_change_log(self):
         now = datetime(2026, 12, 12, 15, 0, tzinfo=UTC).astimezone()
