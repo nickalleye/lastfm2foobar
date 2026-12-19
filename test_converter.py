@@ -24,11 +24,23 @@ from scrobble_db import (
     merge_strawberry_stats,
 )
 
-_TEST_LOGS_DIRECTORY = tempfile.TemporaryDirectory()
-os.environ["LASTFM2FOOBAR_LOGS_DIR"] = _TEST_LOGS_DIRECTORY.name
+class IsolatedLogsTestCase(unittest.TestCase):
+    def setUp(self):
+        self._previous_logs_dir = os.environ.get(
+            "LASTFM2FOOBAR_LOGS_DIR"
+        )
+        self._logs_directory = tempfile.TemporaryDirectory()
+        os.environ["LASTFM2FOOBAR_LOGS_DIR"] = self._logs_directory.name
+
+    def tearDown(self):
+        if self._previous_logs_dir is None:
+            os.environ.pop("LASTFM2FOOBAR_LOGS_DIR", None)
+        else:
+            os.environ["LASTFM2FOOBAR_LOGS_DIR"] = self._previous_logs_dir
+        self._logs_directory.cleanup()
 
 
-class CustomScrobbleTests(unittest.TestCase):
+class CustomScrobbleTests(IsolatedLogsTestCase):
     def test_parses_plain_text_pasted_from_lastfm(self):
         now = datetime(2026, 12, 12, 15, 0, tzinfo=UTC).astimezone()
         pasted_text = (
@@ -291,7 +303,7 @@ class CustomScrobbleTests(unittest.TestCase):
             parse_custom_scrobbles("just some copied text")
 
 
-class ScrobbleDatabaseTests(unittest.TestCase):
+class ScrobbleDatabaseTests(IsolatedLogsTestCase):
     def test_import_is_idempotent_and_lastfm_overwrites_manual(self):
         with tempfile.TemporaryDirectory() as directory:
             directory_path = Path(directory)
@@ -402,7 +414,7 @@ class ScrobbleDatabaseTests(unittest.TestCase):
             self.assertEqual(track["last"], 400)
 
 
-class AlbumAgnosticTests(unittest.TestCase):
+class AlbumAgnosticTests(IsolatedLogsTestCase):
     def test_manual_albumless_scrobble_overwritten_by_lastfm_with_album(self):
         with tempfile.TemporaryDirectory() as directory:
             directory_path = Path(directory)
@@ -612,7 +624,7 @@ class AlbumAgnosticTests(unittest.TestCase):
             self.assertEqual(track["last"], 500)
 
 
-class TrackNameNormalizationTests(unittest.TestCase):
+class TrackNameNormalizationTests(IsolatedLogsTestCase):
     def test_preserves_names_in_non_latin_scripts(self):
         self.assertEqual(normalize("Αθήνα"), "αθηνα")
         self.assertEqual(normalize("東京事変"), "東京事変")
