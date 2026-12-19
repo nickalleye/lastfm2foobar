@@ -34,6 +34,7 @@ This workflow takes:
 
 and generates:
 
+- `scrobbles.db` file with all your last.fm scrobbles stored locally
 - `playback_statistics_import.xml` for importing into foobar2000
 - `playback_statistics_log_XXXX.txt`, a readable report of featuring latest processed track, changed play counts, and the list of scrobbles not present in your library 
 
@@ -105,22 +106,19 @@ Save the file anywhere and name it `playback_statistics.xml` (for convenience). 
 - Run `Lastfm2Foobar.exe`. Use **Browse...** to select the Last.fm JSON export,
 the foobar2000 library text export, and the Playback Statistics XML export. 
 - If `library.txt` and `playback_statistics.xml` are already in the same folder as the app, you don't have to `Browse...` for these 2. 
-- If you want a smaller, editable export, select the original JSON and
-click **JSON Cleanup**. Choose a separate output file; the original is left
-unchanged. The cleaned file keeps artist, album, track name, and date fields
-used by the converter, and removes image links and other Last.fm metadata.
-- You can keep this smaller file as your easily readable local last.fm database and edit it - both manually and with this app.
+- Press `Import JSON to DB` to update your local scrobbles database, which you can later on edit with this tool
 - Press `Convert`
 - The generated `playback_statistics_import.xml` and `playback_statistics_log_XXXX.txt` are saved
 next to the selected Playback Statistics XML file.
 
-To append recent scrobbles copied from Last.fm:
+To manually add recent scrobbles to your local database (pasted from Last.fm):
 ---
-- Click the **Add recent scrobbles** button.
+- Click the `Add recent scrobbles` button.
 - Copy the desired tracks from https://www.last.fm/user/YOURUSERNAME/library and paste them into the window as a text. The most important values are `artist`, `track` and `timestamp`
-- Click **Clean and add to JSON**, choose
-the *cleaned* JSON to use. This file is then selected automatically in the **Convert** tab.
+- Click `Add to database`
 - You can use this method later on if you don't want to start the exporting process all over again and keep your lastfm_clean.json file up to date. 
+- You can also use the `Sync from foobar` button to update your local database if Foobar2000 is ahead of it. You can press `Update` 
+- Press `Convert` after you've manually added your scrobbles.
 ---
 
 # Step 5.  Import Into foobar2000

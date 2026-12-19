@@ -20,14 +20,14 @@ Changelog
 - Last.fm JSON -> Playback Statistics XML conversion.
 - Import of play counts, first played and last played dates.
 """
-import json
 import re
 import unicodedata
 from html import unescape
-from collections import defaultdict
-from datetime import datetime, timedelta, UTC
+from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import unquote_plus, urlsplit
+
+from change_log import make_log_path, write_log
 
 LASTFM_JSON = "lastfm.json"
 LIBRARY_TXT = "library.txt"
@@ -110,6 +110,13 @@ def _parse_scrobble_time(value, now_local):
         "nov": 11, "november": 11,
         "dec": 12, "december": 12,
     }
+    month = None
+    month_name = None
+    day = year = hour = minute = ampm = ""
+    month_first = re.fullmatch(
+        r"([a-z]+)\s+(\d{1,2}),?\s+(\d{4}),?\s+(\d{1,2}):(\d{2})",
+        folded
+    )
     month_first = re.fullmatch(
         r"([a-z]+)\s+(\d{1,2}),?\s+(\d{4}),?\s+(\d{1,2}):(\d{2})",
         folded
@@ -353,37 +360,40 @@ def parse_custom_scrobbles(text, now=None):
                 prefer_last_fields=bool(album)
             )
             continue
-
         row_fields = re.split(r"\t+|\s*\|\s*", line)
-        row_times = [
-            (index, parse_time_with_dedup(field))
-            for index, field in enumerate(row_fields)
-        ]
-        timestamp_fields = [
-            (index, timestamp)
-            for index, timestamp in row_times
-            if timestamp is not None
-        ]
-        if len(row_fields) > 1 and timestamp_fields:
-            flush_block()
-            time_index, timestamp = timestamp_fields[-1]
-            make_track(
-                row_fields[:time_index] + row_fields[time_index + 1:],
-                timestamp
-            )
-            continue
+        if len(row_fields) > 1:
+            row_times = [
+                (index, parse_time_with_dedup(field))
+                for index, field in enumerate(row_fields)
+            ]
+            timestamp_fields = [
+                (index, timestamp)
+                for index, timestamp in row_times
+                if timestamp is not None
+            ]
+            if timestamp_fields:
+                flush_block()
+                time_index, timestamp = timestamp_fields[-1]
+                make_track(
+                    row_fields[:time_index] + row_fields[time_index + 1:],
+                    timestamp
+                )
+                continue
 
-        timestamp = parse_time_with_dedup(line)
-        if timestamp is not None:
-            if any(parse_time_with_dedup(value) for value in block):
+        if _parse_scrobble_time(line, now_local) is not None:
+            if any(
+                _parse_scrobble_time(value, now_local) is not None
+                for value in block
+            ):
                 flush_block()
             block.append(line)
             if len(block) > 1 and not any(
-                parse_time_with_dedup(value)
+                _parse_scrobble_time(value, now_local) is not None
                 for value in block[:-1]
             ):
                 flush_block()
             continue
+
 
         block.append(line)
 
@@ -394,137 +404,6 @@ def parse_custom_scrobbles(text, now=None):
             "a supported timestamp."
         )
     return parsed_tracks
-
-
-def append_custom_scrobbles(input_path, output_path, text, now=None):
-    input_path = Path(input_path)
-    output_path = Path(output_path)
-    # if input_path.resolve() == output_path.resolve():
-    #    raise ValueError("Choose a different output file to keep the original.")
-
-    tracks = parse_custom_scrobbles(text, now=now)
-    with input_path.open("r", encoding="utf-8", newline="") as source:
-        source_text = source.read()
-    data = json.loads(source_text)
-
-    if not isinstance(data, list):
-        raise ValueError("Expected the cleaned JSON to contain a list.")
-
-    destination_group = next(
-        (
-            group for group in data
-            if isinstance(group, dict) and isinstance(group.get("track"), list)
-        ),
-        None
-    )
-    if destination_group is None:
-        raise ValueError("The JSON does not contain a Last.fm track list.")
-
-    destination_group["track"][:0] = tracks
-    with output_path.open("w", encoding="utf-8", newline="") as destination:
-        indentations = [
-            line[:len(line) - len(line.lstrip(" \t"))]
-            for line in source_text.splitlines()
-            if line.strip() and line[:1].isspace()
-        ]
-        indent = min(indentations, key=len) if indentations else None
-        line_ending = "\r\n" if "\r\n" in source_text else "\n"
-        output_text = json.dumps(data, ensure_ascii=False, indent=indent)
-        if line_ending != "\n":
-            output_text = output_text.replace("\n", line_ending)
-        destination.write(output_text + line_ending)
-
-    return len(tracks)
-
-
-def clean_lastfm_json(input_path, output_path, progress_callback=None):
-    input_path = Path(input_path)
-    output_path = Path(output_path)
-
-    if input_path.resolve() == output_path.resolve():
-        raise ValueError("Choose a different output file to keep the original.")
-
-    if progress_callback is not None:
-        progress_callback("Loading Last.fm JSON...")
-    with input_path.open("r", encoding="utf-8") as source:
-        data = json.load(source)
-
-    if not isinstance(data, list):
-        raise ValueError("Expected the Last.fm export to contain a list.")
-
-    track_groups = [
-        group["track"]
-        for group in data
-        if isinstance(group, dict) and isinstance(group.get("track"), list)
-    ]
-    total_tracks = sum(len(tracks) for tracks in track_groups)
-    clean_tracks = []
-    processed_tracks = 0
-    if progress_callback is not None:
-        progress_callback(f"Cleaning tracks: 0 / {total_tracks:,}")
-    for tracks in track_groups:
-        for track in tracks:
-            processed_tracks += 1
-            if isinstance(track, dict):
-                clean_track = {}
-                for field in ("artist", "album"):
-                    value = track.get(field)
-                    if isinstance(value, dict) and "#text" in value:
-                        clean_track[field] = {"#text": value["#text"]}
-                    elif isinstance(value, str):
-                        clean_track[field] = {"#text": value}
-
-                if "name" in track:
-                    clean_track["name"] = track["name"]
-
-                date = track.get("date")
-                if isinstance(date, dict):
-                    clean_date = {}
-                    if "uts" in date:
-                        try:
-                            uts = int(date["uts"])
-                            local_time = datetime.fromtimestamp(uts)
-                            clean_date["uts"] = str(uts)
-                            clean_date["#text"] = (
-                                f"{local_time.day:02d} "
-                                f"{LASTFM_MONTH_ABBREVIATIONS[local_time.month - 1]} "
-                                f"{local_time.year}, {local_time:%H:%M}"
-                            )
-                        except (ValueError, TypeError, OSError):
-                            # fallback: keep original if uts is invalid
-                            if "#text" in date:
-                                clean_date["#text"] = date["#text"]
-                    elif "#text" in date:
-                        clean_date["#text"] = date["#text"]
-                    if clean_date:
-                        clean_track["date"] = clean_date
-
-                clean_tracks.append(clean_track)
-
-            if (
-                progress_callback is not None
-                and (
-                    processed_tracks % 1000 == 0
-                    or processed_tracks == total_tracks
-                )
-            ):
-                progress_callback(
-                    f"Cleaning tracks: "
-                    f"{processed_tracks:,} / {total_tracks:,}"
-                )
-
-    if progress_callback is not None:
-        progress_callback("Saving cleaned JSON...")
-    with output_path.open("w", encoding="utf-8", newline="") as destination:
-        json.dump(
-            [{"track": clean_tracks}],
-            destination,
-            ensure_ascii=False,
-            indent=2
-        )
-        destination.write("\n")
-
-    return len(clean_tracks)
 
 
 def normalize(text):
@@ -584,24 +463,49 @@ def make_key(
         normalize(track_title)
     ])
 
+
+def make_track_key(artist_name, track_title):
+    """Album-agnostic track identity: artist + title only."""
+    return "|".join([
+        normalize(artist_name),
+        normalize(track_title)
+    ])
+
 def unix_to_filetime(unix_ts):
     return str((int(unix_ts) + 11644473600) * 10000000)
 
 
 def unix_to_friendly(unix_ts):
+    """Format a unix timestamp as local time for display."""
     return datetime.fromtimestamp(
-        int(unix_ts),
-        UTC
+        int(unix_ts)
     ).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def filetime_to_friendly(filetime):
+    """Convert a Windows FILETIME string to local time for display."""
+    if not filetime:
+        return "none"
+    try:
+        unix_ts = (int(filetime) // 10000000) - 11644473600
+    except (TypeError, ValueError):
+        return str(filetime)
+    return unix_to_friendly(unix_ts)
 
 
 def convert(
     base_dir=None,
     progress_callback=None,
-    lastfm_path=None,
+    db_path=None,
     library_path=None,
     playback_path=None
 ):
+    from scrobble_db import (
+        SCROBBLE_DB,
+        get_latest_scrobble,
+        load_stats,
+    )
+
     def log(*values):
         if progress_callback is None:
             print(*values)
@@ -610,100 +514,18 @@ def convert(
 
     base_dir = Path(base_dir) if base_dir is not None else Path.cwd()
 
-    lastfm_path = Path(lastfm_path) if lastfm_path else base_dir / LASTFM_JSON
+    db_path = Path(db_path) if db_path else base_dir / SCROBBLE_DB
     library_path = Path(library_path) if library_path else base_dir / LIBRARY_TXT
     playback_path = Path(playback_path) if playback_path else base_dir / PLAYBACK_XML
     output_path = playback_path.parent / OUTPUT_XML
-    log_timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    log_path = playback_path.parent / (
-        f"playback_statistics_log_{log_timestamp}.txt"
-    )
+    log_path = make_log_path("playback_statistics_log")
 
-    log("Loading Last.fm JSON...")
-
-    with lastfm_path.open("r", encoding="utf-8") as f:
-        data = json.load(f)
-
-    all_tracks = []
-
-    for obj in data:
-        if isinstance(obj, dict) and "track" in obj:
-            all_tracks.extend(obj["track"])
-
-    log("Total scrobbles:", len(all_tracks))
-
-    stats = defaultdict(lambda: {
-        "count": 0,
-        "first": None,
-        "last": None,
-    })
-
-    processed_scrobbles = 0
-    latest_scrobble = None
-
-    for track in all_tracks:
-        try:
-            if track.get("@attr", {}).get("nowplaying") == "true":
-                continue
-
-            if "date" not in track:
-                continue
-
-            artist = track.get("artist", {}).get("#text", "")
-            album = track.get("album", {}).get("#text", "")
-            title = track.get("name", "")
-
-            processed_scrobbles += 1
-
-            if processed_scrobbles % 1000 == 0:
-                percent = round(
-                    processed_scrobbles / len(all_tracks) * 100,
-                    1
-                )
-
-                log(
-                    f"[{percent}%] "
-                    f"{processed_scrobbles:,} / {len(all_tracks):,} "
-                    f"- {artist} - {title}"
-                )
-
-            uts = int(track["date"]["uts"])
-            if (
-                latest_scrobble is None
-                or uts > latest_scrobble["timestamp"]
-            ):
-                latest_scrobble = {
-                    "timestamp": uts,
-                    "artist": artist,
-                    "album": album,
-                    "title": title,
-                }
-            key = make_key(artist, album, title)
-            stats[key]["count"] += 1
-
-            if stats[key]["first"] is None:
-                stats[key]["first"] = uts
-            else:
-                stats[key]["first"] = min(stats[key]["first"], uts)
-
-            if stats[key]["last"] is None:
-                stats[key]["last"] = uts
-            else:
-                stats[key]["last"] = max(stats[key]["last"], uts)
-
-        except (KeyError, TypeError, ValueError):
-            continue
-
-    log(
-        f"[100.0%] "
-        f"{len(all_tracks):,} / {len(all_tracks):,} "
-        "- Finished processing Last.fm history"
-    )
+    log("Loading scrobble database...")
+    stats = load_stats(db_path)
     log("Unique tracks:", len(stats))
     log("Loading library...")
 
     library_entries = []
-    library_albums_by_track = defaultdict(set)
     with library_path.open("r", encoding="utf-8", errors="ignore") as f:
         for line in f:
             parts = line.rstrip().split("|")
@@ -719,34 +541,12 @@ def convert(
                 continue
 
             library_entries.append((path, artist, album, title, year))
-            if album:
-                artist_title_key = (
-                    normalize(artist),
-                    normalize(title)
-                )
-                library_albums_by_track[artist_title_key].add(
-                    normalize(album)
-                )
 
     library = {}
     unmatched_library_tracks = []
     for path, artist, album, title, year in library_entries:
-        key = make_key(artist, album, title)
+        key = make_track_key(artist, title)
         track_stats = stats.get(key)
-        albumless_stats = stats.get(make_key(artist, "", title))
-        artist_title_key = (normalize(artist), normalize(title))
-        if (
-            albumless_stats
-            and len(library_albums_by_track[artist_title_key]) == 1
-        ):
-            if track_stats:
-                track_stats = {
-                    "count": track_stats["count"] + albumless_stats["count"],
-                    "first": min(track_stats["first"], albumless_stats["first"]),
-                    "last": max(track_stats["last"], albumless_stats["last"]),
-                }
-            else:
-                track_stats = albumless_stats
 
         library[path] = {
             "stats": track_stats,
@@ -775,6 +575,7 @@ def convert(
     log("XML entries found:", len(matches))
     updated = 0
     count_changes = []
+    timestamp_changes = []
 
     def patch_entry(match):
         nonlocal updated
@@ -793,6 +594,8 @@ def convert(
         track_stats = info["stats"]
         if not track_stats:
             return full
+        if track_stats["first"] is None or track_stats["last"] is None:
+            return full
 
         count = str(track_stats["count"])
         count_attribute = re.search(r'\bCount="([^"]*)"', entry_attrs)
@@ -802,7 +605,21 @@ def convert(
         except ValueError:
             old_count_value = None
 
-        if old_count_value != track_stats["count"]:
+        first_ft = unix_to_filetime(track_stats["first"])
+        last_ft = unix_to_filetime(track_stats["last"])
+        first_friendly = unix_to_friendly(track_stats["first"])
+        last_friendly = unix_to_friendly(track_stats["last"])
+
+        old_first_match = re.search(r'\bFirstPlayed="([^"]*)"', entry_attrs)
+        old_last_match = re.search(r'\bLastPlayed="([^"]*)"', entry_attrs)
+        old_first_ft = old_first_match.group(1) if old_first_match else None
+        old_last_ft = old_last_match.group(1) if old_last_match else None
+
+        count_differs = old_count_value != track_stats["count"]
+        first_differs = old_first_ft != first_ft
+        last_differs = old_last_ft != last_ft
+
+        if count_differs or first_differs or last_differs:
             track_name = (
                 f"{info['artist'] or 'Unknown artist'} - "
                 f"{info['title'] or 'Unknown title'}"
@@ -812,10 +629,29 @@ def convert(
             )
             if release:
                 track_name += f" ({release})"
-            count_changes.append(
-                f"{len(count_changes) + 1} - {track_name} "
-                f"was {old_count or '0'}, now {count}"
-            )
+            if count_differs:
+                count_changes.append(
+                    f"{len(count_changes) + 1} - {track_name} "
+                    f"was {old_count or '0'}, now {count}"
+                )
+            if first_differs or last_differs:
+                played_parts = []
+                if first_differs:
+                    played_parts.append(
+                        f"FirstPlayed "
+                        f"{filetime_to_friendly(old_first_ft)} -> "
+                        f"{first_friendly}"
+                    )
+                if last_differs:
+                    played_parts.append(
+                        f"LastPlayed "
+                        f"{filetime_to_friendly(old_last_ft)} -> "
+                        f"{last_friendly}"
+                    )
+                timestamp_changes.append(
+                    f"{len(timestamp_changes) + 1} - {track_name}: "
+                    + ", ".join(played_parts)
+                )
 
         if count_attribute:
             entry_attrs = re.sub(
@@ -825,11 +661,6 @@ def convert(
             )
         else:
             entry_attrs += f' Count="{count}"'
-
-        first_ft = unix_to_filetime(track_stats["first"])
-        last_ft = unix_to_filetime(track_stats["last"])
-        first_friendly = unix_to_friendly(track_stats["first"])
-        last_friendly = unix_to_friendly(track_stats["last"])
 
         if "FirstPlayed=" in entry_attrs:
             entry_attrs = re.sub(
@@ -887,6 +718,15 @@ def convert(
         count_changes or ["No play count changes found."]
     )
 
+    timestamp_changes_section = [
+        "Played-time changes compared with "
+        f"{playback_path.name}:",
+        "",
+    ]
+    timestamp_changes_section.extend(
+        timestamp_changes or ["No played-time changes found."]
+    )
+
     unmatched_section = [
         "Unmatched library tracks:",
         "",
@@ -896,44 +736,34 @@ def convert(
     )
 
     latest_section = ["Latest scrobble (chronological):", ""]
-    latest_track_info = next(
-        (
-            t for t in all_tracks
-            if isinstance(t, dict)
-            and t.get("date")
-            and t.get("name")
-        ),
-        None
-    )
-    if latest_track_info is None:
+    latest_scrobble = get_latest_scrobble(db_path)
+    if latest_scrobble is None:
         latest_section.append("No dated scrobbles found.")
     else:
-        artist = latest_track_info.get("artist", {}).get("#text", "")
-        title = latest_track_info.get("name", "")
-        album = latest_track_info.get("album", {}).get("#text", "")
-        date_text = latest_track_info["date"].get("#text", "")
         latest_track = " - ".join(
-            value for value in (artist, title) if value
+            value for value in (
+                latest_scrobble["artist"],
+                latest_scrobble["title"],
+            ) if value
         )
-        if album:
-            latest_track += f" ({album})"
-        latest_section.append(f"{latest_track} at {date_text}")
+        if latest_scrobble["album"]:
+            latest_track += f" ({latest_scrobble['album']})"
+        latest_section.append(
+            f"{latest_track} at "
+            f"{unix_to_friendly(latest_scrobble['uts'])}"
+        )
 
-    separator = "=" * 72
     log_sections = (
         latest_section,
         changes_section,
+        timestamp_changes_section,
         unmatched_section,
     )
-    with log_path.open("w", encoding="utf-8", newline="") as f:
-        f.write(
-            f"Last.fm playback statistics log - "
-            f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n\n"
-        )
-        for index, section in enumerate(log_sections):
-            if index:
-                f.write(f"\n{separator}\n\n")
-            f.write("\n".join(section) + "\n")
+    log_path = write_log(
+        log_path,
+        "Last.fm playback statistics log",
+        log_sections,
+    )
 
     for section in (changes_section, latest_section):
         for line in section:
@@ -949,6 +779,7 @@ def convert(
         "unmatched": len(unmatched_library_tracks),
         "output": str(output_path),
         "changes": len(count_changes),
+        "timestamp_changes": len(timestamp_changes),
         "log": str(log_path),
     }
 

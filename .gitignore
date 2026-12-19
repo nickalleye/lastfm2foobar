@@ -4,6 +4,9 @@ build/
 dist/
 *.spec
 
+#Change logs
+logs/
+
 #Strawberry sync
 db_backups/
 
@@ -15,6 +18,7 @@ __pycache__/
 *.pyc
 
 # Personal data
+scrobbles.db
 lastfm_clean.json
 library.txt
 playback_statistics.xml

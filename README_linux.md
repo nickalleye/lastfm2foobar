@@ -32,20 +32,34 @@ No pip install is needed — the project only uses the Python standard library +
 
 ## 3. Run it
 
+For foobar2000:
+
 ```bash
 python3 Lastfm2Foobar.py
 ```
 
-Expected: the GUI opens. Workflow fully functional
-
-Verify the outputs:
----
+For Strawberry:
 
 ```bash
-python3 -m json.tool lastfm_clean.json > /dev/null && echo "valid JSON"
+python3 Lastfm2Strawberry.py
 ```
 
-Sanity-check that artist / album / track / date fields survived and non-ASCII (Cyrillic, emoji, etc.) is intact.
+Expected: the GUI opens. Workflow fully functional.
+
+Both tools store scrobbles in a local SQLite database (`scrobbles.db`, next to the app by default):
+
+1. **Import JSON to DB** - import the raw Last.fm JSON export (each scrobble gets an id, timestamps stay in UTC; re-importing is idempotent and overwrites matching manual entries).
+2. **Add recent scrobbles** (optional) - paste tracks from Last.fm into the same database.
+3. **Sync from foobar** / **Sync from Strawberry** (optional) - pull only the newest `playcount` and `lastplayed` values from the player.
+4. **Convert** - read from `scrobbles.db` and update the player (foobar2000 XML or Strawberry's SQLite database directly).
+
+Verify the database:
+
+```bash
+sqlite3 scrobbles.db "SELECT COUNT(*) FROM scrobbles;"
+```
+
+Sanity-check that artist / album / track fields survived and non-ASCII (Cyrillic, emoji, etc.) is intact.
 
 ## 4. Desktop launcher (optional)
 
@@ -95,7 +109,8 @@ ffmpeg -i Lastfm2Foobar.ico Lastfm2Foobar.png
 sudo apt install python3-tk python3-venv
 git clone https://github.com/nickalleye/lastfm2foobar.git && cd lastfm2foobar
 python3 -m venv .venv && source .venv/bin/activate
-python3 Lastfm2Foobar.py
+python3 Lastfm2Foobar.py      # foobar2000
+python3 Lastfm2Strawberry.py  # Strawberry
 ```
 
 For a menu entry, see section 4 — quote paths with spaces in Exec=, don't backslash-escape them.
