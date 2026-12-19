@@ -24,6 +24,9 @@ from scrobble_db import (
     merge_strawberry_stats,
 )
 
+_TEST_LOGS_DIRECTORY = tempfile.TemporaryDirectory()
+os.environ["LASTFM2FOOBAR_LOGS_DIR"] = _TEST_LOGS_DIRECTORY.name
+
 
 class CustomScrobbleTests(unittest.TestCase):
     def test_parses_plain_text_pasted_from_lastfm(self):

@@ -20,6 +20,12 @@ from datetime import datetime, UTC
 from html import unescape
 from pathlib import Path
 
+from change_log import (
+    format_unix_time,
+    make_log_path,
+    numbered,
+    write_log,
+)
 from converter import normalize, parse_custom_scrobbles
 
 
@@ -82,6 +88,39 @@ def _track_keys(artist, title):
 
 def _combined_key(artist_key, title_key):
     return "|".join((artist_key, title_key))
+
+
+def _describe_track(artist, album, title):
+    name = (
+        f"{artist or 'Unknown artist'} - "
+        f"{title or 'Unknown title'}"
+    )
+    if album:
+        name += f" ({album})"
+    return name
+
+
+def _write_change_log(
+    db_path,
+    prefix,
+    title,
+    header_lines,
+    summary_lines,
+    track_sections,
+):
+    log_path = make_log_path(prefix)
+    sections = [
+        header_lines,
+        ["Summary:", ""] + summary_lines,
+    ]
+    for section_title, lines in track_sections:
+        section = [f"{section_title}:", ""]
+        if lines:
+            section.extend(numbered(lines))
+        else:
+            section.append(f"No {section_title.lower()}.")
+        sections.append(section)
+    return write_log(log_path, title, sections)
 
 
 def _table_exists(conn, table_name):
@@ -293,6 +332,8 @@ def import_lastfm_json(json_path, db_path, progress_callback=None):
     overwritten = 0
     skipped = 0
     processed = 0
+    inserted_lines = []
+    overwritten_lines = []
     imported_at = _now()
 
     conn = connect(db_path)
@@ -321,6 +362,10 @@ def import_lastfm_json(json_path, db_path, progress_callback=None):
                     )
                     if cur.rowcount:
                         inserted += 1
+                        inserted_lines.append(
+                            f"{_describe_track(artist, album, title)} | "
+                            f"{format_unix_time(uts)}"
+                        )
                     else:
                         cur.execute(
                             """
@@ -338,6 +383,10 @@ def import_lastfm_json(json_path, db_path, progress_callback=None):
                         )
                         if cur.rowcount:
                             overwritten += 1
+                            overwritten_lines.append(
+                                f"{_describe_track(artist, album, title)} | "
+                                f"{format_unix_time(uts)}"
+                            )
                         else:
                             skipped += 1
 
@@ -351,17 +400,41 @@ def import_lastfm_json(json_path, db_path, progress_callback=None):
     finally:
         conn.close()
 
+    log_path = _write_change_log(
+        db_path,
+        "scrobbles_import_log",
+        "Scrobble database change log (Last.fm JSON import)",
+        [
+            "Operation: Import Last.fm JSON export",
+            "",
+            f"Database: {Path(db_path).resolve()}",
+            f"Last.fm JSON: {json_path.resolve()}",
+        ],
+        [
+            f"Scrobble entries processed: {processed:,}",
+            f"New scrobbles inserted: {inserted:,}",
+            f"Manual scrobbles overwritten: {overwritten:,}",
+            f"Already present (unchanged): {skipped:,}",
+        ],
+        [
+            ("Inserted scrobbles", inserted_lines),
+            ("Overwritten manual scrobbles", overwritten_lines),
+        ],
+    )
+
     result = {
         "inserted": inserted,
         "overwritten": overwritten,
         "skipped": skipped,
         "total": processed,
+        "log": str(log_path),
     }
     if progress_callback is not None:
         progress_callback(
             f"Imported {inserted:,} new scrobbles, "
             f"updated {overwritten:,}, unchanged {skipped:,}."
         )
+        progress_callback(f"Created log: {log_path}")
     return result
 
 
@@ -373,6 +446,7 @@ def add_manual_scrobbles(db_path, text, now=None):
     tracks = parse_custom_scrobbles(text, now=now)
     inserted = 0
     skipped = 0
+    inserted_lines = []
     imported_at = _now()
 
     conn = connect(db_path)
@@ -404,24 +478,97 @@ def add_manual_scrobbles(db_path, text, now=None):
                 )
                 if cur.rowcount:
                     inserted += 1
+                    inserted_lines.append(
+                        f"{_describe_track(artist, album, title)} | "
+                        f"{format_unix_time(uts)}"
+                    )
                 else:
                     skipped += 1
     finally:
         conn.close()
 
+    log_path = _write_change_log(
+        db_path,
+        "scrobbles_manual_log",
+        "Scrobble database change log (manual scrobbles)",
+        [
+            "Operation: Add manually pasted scrobbles",
+            "",
+            f"Database: {Path(db_path).resolve()}",
+        ],
+        [
+            f"Parsed scrobbles: {len(tracks):,}",
+            f"New scrobbles inserted: {inserted:,}",
+            f"Already present (unchanged): {skipped:,}",
+        ],
+        [
+            ("Inserted scrobbles", inserted_lines),
+        ],
+    )
+
     return {
         "inserted": inserted,
         "skipped": skipped,
         "total": len(tracks),
+        "log": str(log_path),
+    }
+
+
+def _read_player_stats(conn):
+    rows = conn.execute(
+        """
+        SELECT artist_key, title_key, artist, album, title,
+               playcount, lastplayed
+        FROM player_stats
+        """
+    ).fetchall()
+    return {
+        (artist_key, title_key): {
+            "artist": artist,
+            "album": album,
+            "title": title,
+            "playcount": playcount,
+            "lastplayed": lastplayed,
+        }
+        for (
+            artist_key, title_key, artist, album, title,
+            playcount, lastplayed,
+        ) in rows
     }
 
 
 def _upsert_player_records(conn, records):
+    existing = _read_player_stats(conn)
+    added_lines = []
+    changed_lines = []
+    unchanged = 0
     updated = 0
     updated_at = _now()
     cur = conn.cursor()
     with conn:
         for (artist_key, title_key), record in records.items():
+            previous = existing.get((artist_key, title_key))
+            label = _describe_track(
+                record["artist"], record["album"], record["title"]
+            )
+            if previous is None:
+                added_lines.append(
+                    f"{label}: playcount {record['playcount']}, "
+                    f"lastplayed {format_unix_time(record['lastplayed'])}"
+                )
+            elif (
+                previous["playcount"] != record["playcount"]
+                or previous["lastplayed"] != record["lastplayed"]
+            ):
+                changed_lines.append(
+                    f"{label}: playcount "
+                    f"{previous['playcount']} -> {record['playcount']}, "
+                    f"lastplayed "
+                    f"{format_unix_time(previous['lastplayed'])} -> "
+                    f"{format_unix_time(record['lastplayed'])}"
+                )
+            else:
+                unchanged += 1
             cur.execute(
                 """
                 INSERT INTO player_stats (
@@ -444,7 +591,12 @@ def _upsert_player_records(conn, records):
                 ),
             )
             updated += 1
-    return updated
+    return {
+        "updated": updated,
+        "added": added_lines,
+        "changed": changed_lines,
+        "unchanged": unchanged,
+    }
 
 
 def merge_foobar_stats(db_path, library_path, playback_path,
@@ -527,20 +679,55 @@ def merge_foobar_stats(db_path, library_path, playback_path,
 
     conn = connect(db_path)
     try:
-        updated = _upsert_player_records(conn, records)
+        upsert = _upsert_player_records(conn, records)
     finally:
         conn.close()
 
+    updated = upsert["updated"]
+    added_count = len(upsert["added"])
+    changed_count = len(upsert["changed"])
+    unchanged_count = upsert["unchanged"]
+    log_path = _write_change_log(
+        db_path,
+        "scrobbles_foobar_sync_log",
+        "Scrobble database change log (sync from foobar2000)",
+        [
+            "Operation: Sync from foobar2000 Playback Statistics XML",
+            "",
+            f"Database: {Path(db_path).resolve()}",
+            f"Playback Statistics XML: {Path(playback_path).resolve()}",
+            f"Library export: {Path(library_path).resolve()}",
+        ],
+        [
+            f"Records merged: {updated:,}",
+            f"Tracks added: {added_count:,}",
+            f"Tracks updated: {changed_count:,}",
+            f"Tracks unchanged: {unchanged_count:,}",
+            f"Entries skipped (no library match or zero plays): {skipped:,}",
+        ],
+        [
+            ("Added tracks", upsert["added"]),
+            ("Updated tracks", upsert["changed"]),
+        ],
+    )
+
     result = {
         "updated": updated,
+        "added": added_count,
+        "changed": changed_count,
+        "unchanged": unchanged_count,
         "skipped": skipped,
         "entries": len(entries),
+        "log": str(log_path),
     }
     if progress_callback is not None:
         progress_callback(
             f"Read {len(entries):,} foobar2000 entries, "
-            f"merged {updated:,} tracks ({skipped:,} skipped)."
+            f"merged {updated:,} tracks "
+            f"(added {added_count:,}, changed {changed_count:,}, "
+            f"unchanged {unchanged_count:,}, {skipped:,} skipped)."
         )
+        progress_callback(f"Created log: {log_path}")
     return result
 
 
@@ -599,20 +786,54 @@ def merge_strawberry_stats(db_path, strawberry_db_path,
 
     conn = connect(db_path)
     try:
-        updated = _upsert_player_records(conn, records)
+        upsert = _upsert_player_records(conn, records)
     finally:
         conn.close()
 
+    updated = upsert["updated"]
+    added_count = len(upsert["added"])
+    changed_count = len(upsert["changed"])
+    unchanged_count = upsert["unchanged"]
+    log_path = _write_change_log(
+        db_path,
+        "scrobbles_strawberry_sync_log",
+        "Scrobble database change log (sync from Strawberry)",
+        [
+            "Operation: Sync from Strawberry database",
+            "",
+            f"Database: {Path(db_path).resolve()}",
+            f"Strawberry database: {Path(strawberry_db_path).resolve()}",
+        ],
+        [
+            f"Records merged: {updated:,}",
+            f"Tracks added: {added_count:,}",
+            f"Tracks updated: {changed_count:,}",
+            f"Tracks unchanged: {unchanged_count:,}",
+            f"Songs skipped (zero plays): {skipped:,}",
+        ],
+        [
+            ("Added tracks", upsert["added"]),
+            ("Updated tracks", upsert["changed"]),
+        ],
+    )
+
     result = {
         "updated": updated,
+        "added": added_count,
+        "changed": changed_count,
+        "unchanged": unchanged_count,
         "skipped": skipped,
         "entries": len(rows),
+        "log": str(log_path),
     }
     if progress_callback is not None:
         progress_callback(
             f"Read {len(rows):,} Strawberry songs, "
-            f"merged {updated:,} tracks ({skipped:,} skipped)."
+            f"merged {updated:,} tracks "
+            f"(added {added_count:,}, changed {changed_count:,}, "
+            f"unchanged {unchanged_count:,}, {skipped:,} skipped)."
         )
+        progress_callback(f"Created log: {log_path}")
     return result
 
 

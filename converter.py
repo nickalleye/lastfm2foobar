@@ -27,6 +27,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import unquote_plus, urlsplit
 
+from change_log import make_log_path, write_log
+
 LASTFM_JSON = "lastfm.json"
 LIBRARY_TXT = "library.txt"
 PLAYBACK_XML = "playback_statistics.xml"
@@ -480,6 +482,17 @@ def unix_to_friendly(unix_ts):
     ).strftime("%Y-%m-%d %H:%M:%S")
 
 
+def filetime_to_friendly(filetime):
+    """Convert a Windows FILETIME string to local time for display."""
+    if not filetime:
+        return "none"
+    try:
+        unix_ts = (int(filetime) // 10000000) - 11644473600
+    except (TypeError, ValueError):
+        return str(filetime)
+    return unix_to_friendly(unix_ts)
+
+
 def convert(
     base_dir=None,
     progress_callback=None,
@@ -505,10 +518,7 @@ def convert(
     library_path = Path(library_path) if library_path else base_dir / LIBRARY_TXT
     playback_path = Path(playback_path) if playback_path else base_dir / PLAYBACK_XML
     output_path = playback_path.parent / OUTPUT_XML
-    log_timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    log_path = playback_path.parent / (
-        f"playback_statistics_log_{log_timestamp}.txt"
-    )
+    log_path = make_log_path("playback_statistics_log")
 
     log("Loading scrobble database...")
     stats = load_stats(db_path)
@@ -565,6 +575,7 @@ def convert(
     log("XML entries found:", len(matches))
     updated = 0
     count_changes = []
+    timestamp_changes = []
 
     def patch_entry(match):
         nonlocal updated
@@ -594,7 +605,21 @@ def convert(
         except ValueError:
             old_count_value = None
 
-        if old_count_value != track_stats["count"]:
+        first_ft = unix_to_filetime(track_stats["first"])
+        last_ft = unix_to_filetime(track_stats["last"])
+        first_friendly = unix_to_friendly(track_stats["first"])
+        last_friendly = unix_to_friendly(track_stats["last"])
+
+        old_first_match = re.search(r'\bFirstPlayed="([^"]*)"', entry_attrs)
+        old_last_match = re.search(r'\bLastPlayed="([^"]*)"', entry_attrs)
+        old_first_ft = old_first_match.group(1) if old_first_match else None
+        old_last_ft = old_last_match.group(1) if old_last_match else None
+
+        count_differs = old_count_value != track_stats["count"]
+        first_differs = old_first_ft != first_ft
+        last_differs = old_last_ft != last_ft
+
+        if count_differs or first_differs or last_differs:
             track_name = (
                 f"{info['artist'] or 'Unknown artist'} - "
                 f"{info['title'] or 'Unknown title'}"
@@ -604,10 +629,29 @@ def convert(
             )
             if release:
                 track_name += f" ({release})"
-            count_changes.append(
-                f"{len(count_changes) + 1} - {track_name} "
-                f"was {old_count or '0'}, now {count}"
-            )
+            if count_differs:
+                count_changes.append(
+                    f"{len(count_changes) + 1} - {track_name} "
+                    f"was {old_count or '0'}, now {count}"
+                )
+            if first_differs or last_differs:
+                played_parts = []
+                if first_differs:
+                    played_parts.append(
+                        f"FirstPlayed "
+                        f"{filetime_to_friendly(old_first_ft)} -> "
+                        f"{first_friendly}"
+                    )
+                if last_differs:
+                    played_parts.append(
+                        f"LastPlayed "
+                        f"{filetime_to_friendly(old_last_ft)} -> "
+                        f"{last_friendly}"
+                    )
+                timestamp_changes.append(
+                    f"{len(timestamp_changes) + 1} - {track_name}: "
+                    + ", ".join(played_parts)
+                )
 
         if count_attribute:
             entry_attrs = re.sub(
@@ -617,11 +661,6 @@ def convert(
             )
         else:
             entry_attrs += f' Count="{count}"'
-
-        first_ft = unix_to_filetime(track_stats["first"])
-        last_ft = unix_to_filetime(track_stats["last"])
-        first_friendly = unix_to_friendly(track_stats["first"])
-        last_friendly = unix_to_friendly(track_stats["last"])
 
         if "FirstPlayed=" in entry_attrs:
             entry_attrs = re.sub(
@@ -679,6 +718,15 @@ def convert(
         count_changes or ["No play count changes found."]
     )
 
+    timestamp_changes_section = [
+        "Played-time changes compared with "
+        f"{playback_path.name}:",
+        "",
+    ]
+    timestamp_changes_section.extend(
+        timestamp_changes or ["No played-time changes found."]
+    )
+
     unmatched_section = [
         "Unmatched library tracks:",
         "",
@@ -705,21 +753,17 @@ def convert(
             f"{unix_to_friendly(latest_scrobble['uts'])}"
         )
 
-    separator = "=" * 72
     log_sections = (
         latest_section,
         changes_section,
+        timestamp_changes_section,
         unmatched_section,
     )
-    with log_path.open("w", encoding="utf-8", newline="") as f:
-        f.write(
-            f"Last.fm playback statistics log - "
-            f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n\n"
-        )
-        for index, section in enumerate(log_sections):
-            if index:
-                f.write(f"\n{separator}\n\n")
-            f.write("\n".join(section) + "\n")
+    log_path = write_log(
+        log_path,
+        "Last.fm playback statistics log",
+        log_sections,
+    )
 
     for section in (changes_section, latest_section):
         for line in section:
@@ -735,6 +779,7 @@ def convert(
         "unmatched": len(unmatched_library_tracks),
         "output": str(output_path),
         "changes": len(count_changes),
+        "timestamp_changes": len(timestamp_changes),
         "log": str(log_path),
     }
 

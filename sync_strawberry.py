@@ -8,11 +8,18 @@ import shutil
 from datetime import datetime
 from pathlib import Path
 
+from change_log import format_unix_time, make_log_path, numbered, write_log
 from converter import make_track_key
 from scrobble_db import load_stats
 
 
-def sync_strawberry(scrobble_db_path, strawberry_db_path, progress_callback=None, dry_run=False):
+def sync_strawberry(
+    scrobble_db_path,
+    strawberry_db_path,
+    progress_callback=None,
+    dry_run=False,
+    backup_dir=None,
+):
     def log(*values):
         if progress_callback is None:
             print(*values)
@@ -23,8 +30,10 @@ def sync_strawberry(scrobble_db_path, strawberry_db_path, progress_callback=None
     log("Loaded scrobble stats:", len(stats))
     # Create a timestamped backup of the database before modifying it
     db_path_obj = Path(strawberry_db_path)
-    backup_dir = Path(__file__).resolve().parent / "db_backups"
-    backup_dir.mkdir(exist_ok=True)
+    if backup_dir is None:
+        backup_dir = Path(__file__).resolve().parent / "db_backups"
+    backup_dir = Path(backup_dir)
+    backup_dir.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     backup_path = backup_dir / f"{db_path_obj.stem}_{timestamp}{db_path_obj.suffix}"
     shutil.copy2(db_path_obj, backup_path)
@@ -56,7 +65,8 @@ def sync_strawberry(scrobble_db_path, strawberry_db_path, progress_callback=None
             changes.append(
                 f"{artist} - {title}: "
                 f"playcount {playcount} -> {new_count}, "
-                f"lastplayed {lastplayed} -> {new_last}"
+                f"lastplayed {format_unix_time(lastplayed)} -> "
+                f"{format_unix_time(new_last)}"
             )
             if not dry_run:
                 cur.execute(
@@ -69,17 +79,46 @@ def sync_strawberry(scrobble_db_path, strawberry_db_path, progress_callback=None
         conn.commit()
     conn.close()
 
+    log_path = make_log_path("strawberry_sync_log")
+    details_section = [
+        "Files:",
+        "",
+        f"Strawberry database: {db_path_obj.resolve()}",
+        f"Scrobble database: {Path(scrobble_db_path).resolve()}",
+        f"Backup created: {backup_path}",
+    ]
+    summary_section = [
+        "Summary:",
+        "",
+        f"Strawberry songs scanned: {len(rows):,}",
+        f"Matched and updated: {updated:,}",
+        f"Unmatched (no Last.fm stats): {unmatched:,}",
+        f"Dry run: {'yes' if dry_run else 'no'}",
+    ]
+    changes_section = ["Updated tracks:", ""]
+    if changes:
+        changes_section.extend(numbered(changes))
+    else:
+        changes_section.append("No tracks updated.")
+    log_path = write_log(
+        log_path,
+        "Strawberry database change log",
+        [details_section, summary_section, changes_section],
+    )
+
     log(f"Matched and updated: {updated}")
     log(f"Unmatched (no Last.fm stats): {unmatched}")
     for line in changes[:50]:
         log(" ", line)
     if len(changes) > 50:
         log(f"  ... and {len(changes) - 50} more")
+    log(f"Created log: {log_path}")
 
     return {
         "updated": updated,
         "unmatched": unmatched,
         "changes": len(changes),
+        "log": str(log_path),
     }
 
 if __name__ == "__main__":

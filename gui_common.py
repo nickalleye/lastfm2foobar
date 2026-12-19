@@ -197,11 +197,16 @@ def add_pasted_scrobbles_ui(input_box, status_label, db_path_variable):
         return
 
     normalized_db_path = os.path.normpath(db_value)
+    log_path = result.get("log")
+    log_line = ""
+    if log_path:
+        log_line = chr(10) + "Log: " + str(log_path)
     status_label.config(
         text=(
             f"Added {result['inserted']:,} scrobbles "
             f"({result['skipped']:,} already present).\n"
             f"Database: {normalized_db_path}"
+            f"{log_line}"
         )
     )
 
