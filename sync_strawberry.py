@@ -28,16 +28,18 @@ def sync_strawberry(
 
     stats = load_stats(scrobble_db_path)
     log("Loaded scrobble stats:", len(stats))
-    # Create a timestamped backup of the database before modifying it
     db_path_obj = Path(strawberry_db_path)
-    if backup_dir is None:
-        backup_dir = Path(__file__).resolve().parent / "db_backups"
-    backup_dir = Path(backup_dir)
-    backup_dir.mkdir(parents=True, exist_ok=True)
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    backup_path = backup_dir / f"{db_path_obj.stem}_{timestamp}{db_path_obj.suffix}"
-    shutil.copy2(db_path_obj, backup_path)
-    log(f"Backup created: {backup_path}")
+    backup_path = None
+    if not dry_run:
+        # Create a timestamped backup of the database before modifying it
+        if backup_dir is None:
+            backup_dir = Path(__file__).resolve().parent / "db_backups"
+        backup_dir = Path(backup_dir)
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        backup_path = backup_dir / f"{db_path_obj.stem}_{timestamp}{db_path_obj.suffix}"
+        shutil.copy2(db_path_obj, backup_path)
+        log(f"Backup created: {backup_path}")
 
     conn = sqlite3.connect(db_path_obj)
     cur = conn.cursor()
@@ -79,13 +81,12 @@ def sync_strawberry(
         conn.commit()
     conn.close()
 
-    log_path = make_log_path("strawberry_sync_log")
     details_section = [
         "Files:",
         "",
         f"Strawberry database: {db_path_obj.resolve()}",
         f"Scrobble database: {Path(scrobble_db_path).resolve()}",
-        f"Backup created: {backup_path}",
+        f"Backup created: {backup_path if backup_path else 'none (dry run)'}",
     ]
     summary_section = [
         "Summary:",
@@ -100,11 +101,13 @@ def sync_strawberry(
         changes_section.extend(numbered(changes))
     else:
         changes_section.append("No tracks updated.")
-    log_path = write_log(
-        log_path,
-        "Strawberry database change log",
-        [details_section, summary_section, changes_section],
-    )
+    log_path = None
+    if not dry_run:
+        log_path = write_log(
+            make_log_path("strawberry_sync_log"),
+            "Strawberry database change log",
+            [details_section, summary_section, changes_section],
+        )
 
     log(f"Matched and updated: {updated}")
     log(f"Unmatched (no Last.fm stats): {unmatched}")
@@ -112,13 +115,14 @@ def sync_strawberry(
         log(" ", line)
     if len(changes) > 50:
         log(f"  ... and {len(changes) - 50} more")
-    log(f"Created log: {log_path}")
+    if log_path is not None:
+        log(f"Created log: {log_path}")
 
     return {
         "updated": updated,
         "unmatched": unmatched,
         "changes": len(changes),
-        "log": str(log_path),
+        "log": str(log_path) if log_path is not None else None,
     }
 
 if __name__ == "__main__":
