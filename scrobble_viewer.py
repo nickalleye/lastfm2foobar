@@ -57,8 +57,8 @@ def parse_local_to_unix(text):
             return int(datetime.strptime(text, fmt).timestamp())
         except ValueError:
             continue
-    raise ValueError(f"Не могу разобрать дату: {text!r} "
-                     "(ожидается YYYY-MM-DD или YYYY-MM-DD HH:MM[:SS])")
+    raise ValueError(f"Cannot parse date: {text!r} "
+                     "(expected YYYY-MM-DD or YYYY-MM-DD HH:MM[:SS])")
 
 
 class ScrobbleViewer(tk.Tk):
@@ -80,21 +80,21 @@ class ScrobbleViewer(tk.Tk):
         top = tk.Frame(self, padx=8, pady=6)
         top.pack(fill="x")
 
-        tk.Label(top, text="База:").pack(side="left")
+        tk.Label(top, text="Database:").pack(side="left")
         self.path_var = tk.StringVar()
         tk.Entry(top, textvariable=self.path_var).pack(
             side="left", fill="x", expand=True, padx=4
         )
-        tk.Button(top, text="Открыть...", command=self.browse).pack(side="left")
-        tk.Button(top, text="Загрузить", command=self.load_path).pack(side="left", padx=(4, 0))
+        tk.Button(top, text="Open...", command=self.browse).pack(side="left")
+        tk.Button(top, text="Load", command=self.load_path).pack(side="left", padx=(4, 0))
 
-        filters = tk.LabelFrame(self, text="Фильтры", padx=6, pady=6)
+        filters = tk.LabelFrame(self, text="Filters", padx=6, pady=6)
         filters.pack(fill="x", padx=8, pady=(0, 6))
 
         self.artist_var = tk.StringVar()
         self.album_var = tk.StringVar()
         self.title_var = tk.StringVar()
-        self.source_var = tk.StringVar(value="все")
+        self.source_var = tk.StringVar(value="all")
         self.from_var = tk.StringVar()
         self.to_var = tk.StringVar()
 
@@ -105,28 +105,28 @@ class ScrobbleViewer(tk.Tk):
             entry.bind("<Return>", lambda _e: self.refresh())
             return entry
 
-        add("Артист содержит:", self.artist_var, 0)
-        add("Альбом содержит:", self.album_var, 2)
-        add("Трек содержит:", self.title_var, 4)
-        add("Источник:", self.source_var, 6, width=10)
-        self.source_var.set("все")
+        add("Artist contains:", self.artist_var, 0)
+        add("Album contains:", self.album_var, 2)
+        add("Title contains:", self.title_var, 4)
+        add("Source:", self.source_var, 6, width=10)
+        self.source_var.set("all")
         source_box = filters.grid_slaves(row=0, column=7)[0]
         source_box.destroy()
         combo = ttk.Combobox(
             filters, textvariable=self.source_var, width=10,
-            values=("все", "lastfm", "manual"), state="readonly"
+            values=("all", "lastfm", "manual"), state="readonly"
         )
         combo.grid(row=0, column=7, sticky="w")
 
         row2 = tk.Frame(filters)
         row2.grid(row=1, column=0, columnspan=9, sticky="w", pady=(6, 0))
-        tk.Label(row2, text="От:").pack(side="left")
+        tk.Label(row2, text="From:").pack(side="left")
         tk.Entry(row2, textvariable=self.from_var, width=18).pack(side="left", padx=(2, 10))
-        tk.Label(row2, text="До:").pack(side="left")
+        tk.Label(row2, text="To:").pack(side="left")
         tk.Entry(row2, textvariable=self.to_var, width=18).pack(side="left", padx=(2, 10))
         tk.Label(row2, text="(YYYY-MM-DD [HH:MM])").pack(side="left", padx=(0, 10))
-        tk.Button(row2, text="Применить", command=self.refresh).pack(side="left")
-        tk.Button(row2, text="Сбросить", command=self.reset_filters).pack(side="left", padx=(4, 0))
+        tk.Button(row2, text="Apply", command=self.refresh).pack(side="left")
+        tk.Button(row2, text="Reset", command=self.reset_filters).pack(side="left", padx=(4, 0))
 
         self.notebook = ttk.Notebook(self)
         self.notebook.pack(fill="both", expand=True, padx=8, pady=(0, 6))
@@ -135,32 +135,32 @@ class ScrobbleViewer(tk.Tk):
         self.agg_tab = tk.Frame(self.notebook)
         self.players_tab = tk.Frame(self.notebook)
         self.stats_tab = tk.Frame(self.notebook)
-        self.notebook.add(self.raw_tab, text="Скробблы")
-        self.notebook.add(self.agg_tab, text="Треки (агрегат)")
+        self.notebook.add(self.raw_tab, text="Scrobbles")
+        self.notebook.add(self.agg_tab, text="Tracks (aggregate)")
         self.notebook.add(self.players_tab, text="player_stats")
-        self.notebook.add(self.stats_tab, text="Сводка")
+        self.notebook.add(self.stats_tab, text="Summary")
 
         self.raw_tree = self._make_tree(
             self.raw_tab,
             columns=("time", "artist", "album", "title", "source", "id"),
-            headings=("Время", "Артист", "Альбом", "Трек", "Источник", "ID"),
+            headings=("Time", "Artist", "Album", "Title", "Source", "ID"),
             widths=(150, 220, 220, 300, 80, 70),
             sort_callback=lambda col: self._sort_raw(col),
         )
-        self.raw_tree.heading("time", text="Время ▼")
+        self.raw_tree.heading("time", text="Time ▼")
         self.agg_tree = self._make_tree(
             self.agg_tab,
             columns=("artist", "title", "count", "first", "last", "scrobbles", "player"),
-            headings=("Артист", "Трек", "Прослушиваний", "Первый", "Последний",
-                      "из скробблов", "из плеера"),
+            headings=("Artist", "Title", "Plays", "First", "Last",
+                      "from scrobbles", "from player"),
             widths=(220, 300, 110, 150, 150, 100, 100),
             sort_callback=lambda col: self._sort_agg(col),
         )
-        self.agg_tree.heading("count", text="Прослушиваний ▼")
+        self.agg_tree.heading("count", text="Plays ▼")
         self.players_tree = self._make_tree(
             self.players_tab,
             columns=("artist", "album", "title", "playcount", "lastplayed", "updated_at"),
-            headings=("Артист", "Альбом", "Трек", "Playcount", "Last played", "Updated"),
+            headings=("Artist", "Album", "Title", "Playcount", "Last played", "Updated"),
             widths=(220, 220, 300, 100, 150, 170),
         )
         self.stats_text = tk.Text(self.stats_tab, wrap="word")
@@ -193,8 +193,8 @@ class ScrobbleViewer(tk.Tk):
     # ---------- DB ----------
     def browse(self):
         path = filedialog.askopenfilename(
-            title="Выберите scrobbles.db",
-            filetypes=[("SQLite database", "*.db"), ("Все файлы", "*.*")]
+            title="Select scrobbles.db",
+            filetypes=[("SQLite database", "*.db"), ("All files", "*.*")]
         )
         if path:
             self.path_var.set(path)
@@ -207,13 +207,13 @@ class ScrobbleViewer(tk.Tk):
 
     def open_db(self, path):
         if not os.path.isfile(path):
-            messagebox.showerror("Ошибка", f"Файл не найден: {path}")
+            messagebox.showerror("Error", f"File not found: {path}")
             return
         try:
             conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
             conn.execute("SELECT 1").fetchone()
         except Exception as e:
-            messagebox.showerror("Ошибка", f"Не удалось открыть БД:\n{e}")
+            messagebox.showerror("Error", f"Could not open database:\n{e}")
             return
         if self.conn is not None:
             self.conn.close()
@@ -226,7 +226,7 @@ class ScrobbleViewer(tk.Tk):
         for var in (self.artist_var, self.album_var, self.title_var,
                     self.from_var, self.to_var):
             var.set("")
-        self.source_var.set("все")
+        self.source_var.set("all")
         self.refresh()
 
     def _date_bounds(self):
@@ -234,10 +234,10 @@ class ScrobbleViewer(tk.Tk):
             start = parse_local_to_unix(self.from_var.get())
             end = parse_local_to_unix(self.to_var.get())
         except ValueError as e:
-            messagebox.showerror("Ошибка даты", str(e))
+            messagebox.showerror("Date error", str(e))
             raise
         if end is not None and ":" not in self.to_var.get():
-            end += 86399  # до конца дня
+            end += 86399  # through the end of the day
         return start, end
 
     def _where_clause(self, start, end, alias=""):
@@ -257,7 +257,7 @@ class ScrobbleViewer(tk.Tk):
         if title:
             clauses.append(f"{p}title LIKE ?")
             params.append(f"%{title}%")
-        if source and source != "все":
+        if source and source != "all":
             clauses.append(f"{p}source = ?")
             params.append(source)
         if start is not None:
@@ -316,7 +316,7 @@ class ScrobbleViewer(tk.Tk):
                 source or "", row_id
             ))
         self.status.config(
-            text=f"Скробблов показано: {len(rows):,} (лимит 50 000) | {self.db_path}"
+            text=f"Scrobbles shown: {len(rows):,} (limit 50,000) | {self.db_path}"
         )
 
     def refresh_agg(self):
@@ -422,29 +422,29 @@ class ScrobbleViewer(tk.Tk):
         if conn is None:
             return
         self.stats_text.delete("1.0", tk.END)
-        lines = [f"База: {self.db_path}", ""]
+        lines = [f"Database: {self.db_path}", ""]
         for table in ("scrobbles", "player_stats"):
             try:
                 count = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
-                lines.append(f"{table}: {count:,} строк")
+                lines.append(f"{table}: {count:,} rows")
             except sqlite3.Error as e:
-                lines.append(f"{table}: ошибка — {e}")
+                lines.append(f"{table}: error — {e}")
         try:
             rows = conn.execute(
                 "SELECT source, COUNT(*) FROM scrobbles GROUP BY source"
             ).fetchall()
             lines.append("")
-            lines.append("По источнику:")
+            lines.append("By source:")
             for source, count in rows:
                 lines.append(f"  {source}: {count:,}")
         except sqlite3.Error as e:
-            lines.append(f"Ошибка: {e}")
+            lines.append(f"Error: {e}")
         try:
             rows = conn.execute(
                 "SELECT COUNT(DISTINCT artist_key || '|' || title_key) FROM scrobbles"
             ).fetchone()[0]
             lines.append("")
-            lines.append(f"Уникальных треков: {rows:,}")
+            lines.append(f"Unique tracks: {rows:,}")
         except sqlite3.Error:
             pass
         for pragma in ("page_count", "page_size", "freelist_count", "user_version"):
