@@ -210,7 +210,7 @@ def get_latest_db_entry(db_path):
         local_dt = datetime.fromtimestamp(lastplayed)
         friendly_time = local_dt.strftime("%Y-%m-%d %H:%M:%S")
         track_info = " - ".join(v for v in (artist, title) if v)
-        return f"Latest entry (DB): {track_info} | {friendly_time}"
+        return f"Latest entry (Strawberry DB): {track_info} | {friendly_time}"
 
     except Exception as e:
         return f"Error reading DB: {e}"
