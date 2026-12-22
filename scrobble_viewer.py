@@ -1,0 +1,453 @@
+"""Standalone viewer for scrobbles.db (read-only diagnostic tool).
+
+Run:
+    python3 scrobble_viewer.py [path/to/scrobbles.db]
+
+Shows scrobbles with filtering (artist / album / title / source / date
+range) and sorting, plus a per-track aggregated view (play counts merged
+with player_stats) and a players tab. The database is opened read-only.
+"""
+import os
+import sqlite3
+import sys
+import tkinter as tk
+from datetime import datetime
+from tkinter import filedialog, messagebox, ttk
+
+try:
+    from scrobble_db import SCROBBLE_DB
+except Exception:
+    SCROBBLE_DB = "scrobbles.db"
+
+
+SORT_COLUMNS_RAW = {
+    "time": "uts",
+    "artist": "artist",
+    "album": "album",
+    "title": "title",
+    "source": "source",
+}
+
+SORT_COLUMNS_AGG = {
+    "artist": "artist",
+    "title": "title",
+    "count": "count",
+    "first": "first_uts",
+    "last": "last_uts",
+    "scrobbles": "scrobble_count",
+    "player": "player_count",
+}
+
+
+def format_time(unix_ts):
+    if unix_ts is None:
+        return ""
+    try:
+        return datetime.fromtimestamp(int(unix_ts)).strftime("%Y-%m-%d %H:%M:%S")
+    except (TypeError, ValueError, OSError):
+        return str(unix_ts)
+
+
+def parse_local_to_unix(text):
+    text = (text or "").strip()
+    if not text:
+        return None
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            return int(datetime.strptime(text, fmt).timestamp())
+        except ValueError:
+            continue
+    raise ValueError(f"Не могу разобрать дату: {text!r} "
+                     "(ожидается YYYY-MM-DD или YYYY-MM-DD HH:MM[:SS])")
+
+
+class ScrobbleViewer(tk.Tk):
+    def __init__(self, db_path=None):
+        super().__init__()
+        self.title("scrobbles.db viewer")
+        self.geometry("1200x750")
+        self.minsize(900, 500)
+        self.db_path = None
+        self.conn = None
+        self.raw_sort = ("time", True)          # (sort key, descending)
+        self.agg_sort = ("count", True)
+        self._build_ui()
+        if db_path:
+            self.open_db(db_path)
+
+    # ---------- UI ----------
+    def _build_ui(self):
+        top = tk.Frame(self, padx=8, pady=6)
+        top.pack(fill="x")
+
+        tk.Label(top, text="База:").pack(side="left")
+        self.path_var = tk.StringVar()
+        tk.Entry(top, textvariable=self.path_var).pack(
+            side="left", fill="x", expand=True, padx=4
+        )
+        tk.Button(top, text="Открыть...", command=self.browse).pack(side="left")
+        tk.Button(top, text="Загрузить", command=self.load_path).pack(side="left", padx=(4, 0))
+
+        filters = tk.LabelFrame(self, text="Фильтры", padx=6, pady=6)
+        filters.pack(fill="x", padx=8, pady=(0, 6))
+
+        self.artist_var = tk.StringVar()
+        self.album_var = tk.StringVar()
+        self.title_var = tk.StringVar()
+        self.source_var = tk.StringVar(value="все")
+        self.from_var = tk.StringVar()
+        self.to_var = tk.StringVar()
+
+        def add(label, var, column, width=22):
+            tk.Label(filters, text=label).grid(row=0, column=column, sticky="e", padx=(6, 2))
+            entry = tk.Entry(filters, textvariable=var, width=width)
+            entry.grid(row=0, column=column + 1, sticky="w")
+            entry.bind("<Return>", lambda _e: self.refresh())
+            return entry
+
+        add("Артист содержит:", self.artist_var, 0)
+        add("Альбом содержит:", self.album_var, 2)
+        add("Трек содержит:", self.title_var, 4)
+        add("Источник:", self.source_var, 6, width=10)
+        self.source_var.set("все")
+        source_box = filters.grid_slaves(row=0, column=7)[0]
+        source_box.destroy()
+        combo = ttk.Combobox(
+            filters, textvariable=self.source_var, width=10,
+            values=("все", "lastfm", "manual"), state="readonly"
+        )
+        combo.grid(row=0, column=7, sticky="w")
+
+        row2 = tk.Frame(filters)
+        row2.grid(row=1, column=0, columnspan=9, sticky="w", pady=(6, 0))
+        tk.Label(row2, text="От:").pack(side="left")
+        tk.Entry(row2, textvariable=self.from_var, width=18).pack(side="left", padx=(2, 10))
+        tk.Label(row2, text="До:").pack(side="left")
+        tk.Entry(row2, textvariable=self.to_var, width=18).pack(side="left", padx=(2, 10))
+        tk.Label(row2, text="(YYYY-MM-DD [HH:MM])").pack(side="left", padx=(0, 10))
+        tk.Button(row2, text="Применить", command=self.refresh).pack(side="left")
+        tk.Button(row2, text="Сбросить", command=self.reset_filters).pack(side="left", padx=(4, 0))
+
+        self.notebook = ttk.Notebook(self)
+        self.notebook.pack(fill="both", expand=True, padx=8, pady=(0, 6))
+
+        self.raw_tab = tk.Frame(self.notebook)
+        self.agg_tab = tk.Frame(self.notebook)
+        self.players_tab = tk.Frame(self.notebook)
+        self.stats_tab = tk.Frame(self.notebook)
+        self.notebook.add(self.raw_tab, text="Скробблы")
+        self.notebook.add(self.agg_tab, text="Треки (агрегат)")
+        self.notebook.add(self.players_tab, text="player_stats")
+        self.notebook.add(self.stats_tab, text="Сводка")
+
+        self.raw_tree = self._make_tree(
+            self.raw_tab,
+            columns=("time", "artist", "album", "title", "source", "id"),
+            headings=("Время", "Артист", "Альбом", "Трек", "Источник", "ID"),
+            widths=(150, 220, 220, 300, 80, 70),
+            sort_callback=lambda col: self._sort_raw(col),
+        )
+        self.raw_tree.heading("time", text="Время ▼")
+        self.agg_tree = self._make_tree(
+            self.agg_tab,
+            columns=("artist", "title", "count", "first", "last", "scrobbles", "player"),
+            headings=("Артист", "Трек", "Прослушиваний", "Первый", "Последний",
+                      "из скробблов", "из плеера"),
+            widths=(220, 300, 110, 150, 150, 100, 100),
+            sort_callback=lambda col: self._sort_agg(col),
+        )
+        self.agg_tree.heading("count", text="Прослушиваний ▼")
+        self.players_tree = self._make_tree(
+            self.players_tab,
+            columns=("artist", "album", "title", "playcount", "lastplayed", "updated_at"),
+            headings=("Артист", "Альбом", "Трек", "Playcount", "Last played", "Updated"),
+            widths=(220, 220, 300, 100, 150, 170),
+        )
+        self.stats_text = tk.Text(self.stats_tab, wrap="word")
+        self.stats_text.pack(fill="both", expand=True)
+
+        self.status = tk.Label(self, anchor="w", padx=8)
+        self.status.pack(fill="x", side="bottom")
+
+    def _make_tree(self, parent, columns, headings, widths, sort_callback=None):
+        frame = tk.Frame(parent)
+        frame.pack(fill="both", expand=True)
+        tree = ttk.Treeview(frame, columns=columns, show="headings")
+        for col, heading, width in zip(columns, headings, widths):
+            tree.heading(
+                col, text=heading,
+                command=(lambda c=col: sort_callback(c)) if sort_callback else None
+            )
+            tree.column(col, width=width, anchor="w")
+        scroll_y = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
+        scroll_x = ttk.Scrollbar(frame, orient="horizontal", command=tree.xview)
+        tree.configure(yscrollcommand=scroll_y.set, xscrollcommand=scroll_x.set)
+        scroll_y.pack(side="right", fill="y")
+        scroll_x.pack(side="bottom", fill="x")
+        tree.pack(side="left", fill="both", expand=True)
+        return tree
+
+    # ---------- DB ----------
+    def browse(self):
+        path = filedialog.askopenfilename(
+            title="Выберите scrobbles.db",
+            filetypes=[("SQLite database", "*.db"), ("Все файлы", "*.*")]
+        )
+        if path:
+            self.path_var.set(path)
+            self.open_db(path)
+
+    def load_path(self):
+        path = self.path_var.get().strip()
+        if path:
+            self.open_db(path)
+
+    def open_db(self, path):
+        if not os.path.isfile(path):
+            messagebox.showerror("Ошибка", f"Файл не найден: {path}")
+            return
+        try:
+            conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+            conn.execute("SELECT 1").fetchone()
+        except Exception as e:
+            messagebox.showerror("Ошибка", f"Не удалось открыть БД:\n{e}")
+            return
+        if self.conn is not None:
+            self.conn.close()
+        self.conn = conn
+        self.db_path = path
+        self.path_var.set(path)
+        self.refresh()
+
+    def reset_filters(self):
+        for var in (self.artist_var, self.album_var, self.title_var,
+                    self.from_var, self.to_var):
+            var.set("")
+        self.source_var.set("все")
+        self.refresh()
+
+    def _date_bounds(self):
+        try:
+            start = parse_local_to_unix(self.from_var.get())
+            end = parse_local_to_unix(self.to_var.get())
+        except ValueError as e:
+            messagebox.showerror("Ошибка даты", str(e))
+            raise
+        if end is not None and ":" not in self.to_var.get():
+            end += 86399  # до конца дня
+        return start, end
+
+    def _where_clause(self, start, end, alias=""):
+        p = (alias + ".") if alias else ""
+        clauses = []
+        params = []
+        artist = self.artist_var.get().strip()
+        album = self.album_var.get().strip()
+        title = self.title_var.get().strip()
+        source = self.source_var.get().strip()
+        if artist:
+            clauses.append(f"{p}artist LIKE ?")
+            params.append(f"%{artist}%")
+        if album:
+            clauses.append(f"{p}album LIKE ?")
+            params.append(f"%{album}%")
+        if title:
+            clauses.append(f"{p}title LIKE ?")
+            params.append(f"%{title}%")
+        if source and source != "все":
+            clauses.append(f"{p}source = ?")
+            params.append(source)
+        if start is not None:
+            clauses.append(f"{p}uts >= ?")
+            params.append(start)
+        if end is not None:
+            clauses.append(f"{p}uts <= ?")
+            params.append(end)
+        return ("WHERE " + " AND ".join(clauses)) if clauses else "", params
+
+    def refresh(self):
+        if self.conn is None:
+            return
+        try:
+            start, end = self._date_bounds()
+        except ValueError:
+            return
+        self.refresh_raw(start, end)
+        self.refresh_agg()
+        self.refresh_players()
+        self.refresh_stats()
+
+    def _sort_raw(self, col):
+        key = col if col != "id" else "time"
+        if self.raw_sort[0] == key:
+            self.raw_sort = (key, not self.raw_sort[1])
+        else:
+            self.raw_sort = (key, True)
+        self.refresh()
+
+    def _sort_agg(self, col):
+        if self.agg_sort[0] == col:
+            self.agg_sort = (col, not self.agg_sort[1])
+        else:
+            self.agg_sort = (col, True)
+        self.refresh_agg()
+
+    def refresh_raw(self, start, end):
+        for row in self.raw_tree.get_children():
+            self.raw_tree.delete(row)
+        key, desc = self.raw_sort
+        sql_col = SORT_COLUMNS_RAW.get(key, "uts")
+        where, params = self._where_clause(start, end)
+        sql = (
+            "SELECT uts, artist, album, title, source, id FROM scrobbles "
+            f"{where} ORDER BY {sql_col} {'DESC' if desc else 'ASC'}, id "
+            "LIMIT 50000"
+        )
+        rows = self.conn.execute(sql, params).fetchall()
+        for uts, artist, album, title, source, row_id in rows:
+            self.raw_tree.insert("", "end", values=(
+                format_time(uts), artist or "", album or "", title or "",
+                source or "", row_id
+            ))
+        self.status.config(
+            text=f"Скробблов показано: {len(rows):,} (лимит 50 000) | {self.db_path}"
+        )
+
+    def refresh_agg(self):
+        for row in self.agg_tree.get_children():
+            self.agg_tree.delete(row)
+        key, desc = self.agg_sort
+        # aggregate view always uses the scrobble filters (except date on
+        # last/first range - filters apply to individual scrobble rows)
+        where, params = self._where_clause(None, None)
+        order_col = SORT_COLUMNS_AGG.get(key, "count")
+        sql = f"""
+            SELECT artist_key, title_key,
+                   MIN(artist), MIN(title),
+                   COUNT(*), MIN(uts), MAX(uts)
+            FROM scrobbles
+            {where}
+            GROUP BY artist_key, title_key
+        """
+        scrobbles = {}
+        for artist_key, title_key, artist, title, count, first, last in self.conn.execute(
+            sql, params
+        ):
+            scrobbles[(artist_key, title_key)] = {
+                "artist": artist, "title": title,
+                "count": count, "first": first, "last": last,
+            }
+        player = {}
+        for artist_key, title_key, artist, title, playcount, lastplayed in self.conn.execute(
+            """
+            SELECT artist_key, title_key, artist, title, playcount, lastplayed
+            FROM player_stats
+            """
+        ):
+            player[(artist_key, title_key)] = {
+                "artist": artist, "title": title,
+                "playcount": playcount or 0, "lastplayed": lastplayed,
+            }
+
+        keys = set(scrobbles) | set(player)
+        merged = []
+        for k in keys:
+            s = scrobbles.get(k)
+            p = player.get(k)
+            artist = (s or p)["artist"]
+            title = (s or p)["title"]
+            s_count = s["count"] if s else 0
+            p_count = p["playcount"] if p else 0
+            total = max(s_count, p_count)
+            first = s["first"] if s else None
+            last = s["last"] if s else None
+            if p and p["lastplayed"] is not None:
+                last = p["lastplayed"] if last is None else max(last, p["lastplayed"])
+                if first is None:
+                    first = p["lastplayed"]
+            merged.append({
+                "artist": artist or "", "title": title or "",
+                "count": total, "first_uts": first, "last_uts": last,
+                "scrobble_count": s_count, "player_count": p_count,
+            })
+
+        def sort_value(item):
+            value = item.get(order_col)
+            if value is None:
+                return (1, 0) if desc else (-1, 0)
+            if order_col == "count":
+                return (0, value)
+            if order_col in ("first_uts", "last_uts"):
+                return (0, value)
+            return (0, str(value).lower())
+
+        merged.sort(key=sort_value, reverse=desc)
+        for item in merged:
+            self.agg_tree.insert("", "end", values=(
+                item["artist"], item["title"], item["count"],
+                format_time(item["first_uts"]), format_time(item["last_uts"]),
+                item["scrobble_count"], item["player_count"]
+            ))
+
+    def refresh_players(self):
+        for row in self.players_tree.get_children():
+            self.players_tree.delete(row)
+        for artist, album, title, playcount, lastplayed, updated_at in self.conn.execute(
+            """
+            SELECT artist, album, title, playcount, lastplayed, updated_at
+            FROM player_stats ORDER BY lastplayed DESC LIMIT 50000
+            """
+        ):
+            self.players_tree.insert("", "end", values=(
+                artist or "", album or "", title or "", playcount or 0,
+                format_time(lastplayed), updated_at or ""
+            ))
+
+    def refresh_stats(self):
+        self.stats_text.delete("1.0", tk.END)
+        lines = [f"База: {self.db_path}", ""]
+        for table in ("scrobbles", "player_stats"):
+            try:
+                count = self.conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+                lines.append(f"{table}: {count:,} строк")
+            except sqlite3.Error as e:
+                lines.append(f"{table}: ошибка — {e}")
+        try:
+            rows = self.conn.execute(
+                "SELECT source, COUNT(*) FROM scrobbles GROUP BY source"
+            ).fetchall()
+            lines.append("")
+            lines.append("По источнику:")
+            for source, count in rows:
+                lines.append(f"  {source}: {count:,}")
+        except sqlite3.Error as e:
+            lines.append(f"Ошибка: {e}")
+        try:
+            rows = self.conn.execute(
+                "SELECT COUNT(DISTINCT artist_key || '|' || title_key) FROM scrobbles"
+            ).fetchone()[0]
+            lines.append("")
+            lines.append(f"Уникальных треков: {rows:,}")
+        except sqlite3.Error:
+            pass
+        for pragma in ("page_count", "page_size", "freelist_count", "user_version"):
+            try:
+                value = self.conn.execute(f"PRAGMA {pragma}").fetchone()[0]
+                lines.append(f"{pragma}: {value:,}")
+            except sqlite3.Error:
+                pass
+        self.stats_text.insert(tk.END, "\n".join(lines))
+
+
+def main():
+    path = sys.argv[1] if len(sys.argv) > 1 else None
+    if path is None:
+        candidate = os.path.join(os.getcwd(), SCROBBLE_DB)
+        if os.path.isfile(candidate):
+            path = candidate
+    app = ScrobbleViewer(path)
+    app.mainloop()
+
+
+if __name__ == "__main__":
+    main()
