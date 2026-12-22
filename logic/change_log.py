@@ -25,7 +25,37 @@ def application_directory():
 def userdata_directory():
     directory = application_directory() / "userdata"
     directory.mkdir(parents=True, exist_ok=True)
+    _write_userdata_readme(directory)
     return directory
+
+
+USERDATA_README_NAME = "PUT_FILES_HERE.txt"
+USERDATA_README_TEXT = (
+    "Put your source files into this folder.\n"
+    "The app looks for them here by default:\n"
+    "\n"
+    "  lastfm.json                  Last.fm export (JSON)\n"
+    "  scrobbles.db                 scrobble database (SQLite)\n"
+    "  library.txt                  library export (text)\n"
+    "  playback_statistics.xml      Playback Statistics XML\n"
+    "\n"
+    "Generated files appear next to them:\n"
+    "\n"
+    "  playback_statistics_import.xml   converted output\n"
+    "  logs/                             operation logs\n"
+    "  session_history/                  undo snapshots\n"
+    "  db_backups/                       player database backups\n"
+)
+
+
+def _write_userdata_readme(directory):
+    readme = directory / USERDATA_README_NAME
+    if readme.exists():
+        return
+    try:
+        readme.write_text(USERDATA_README_TEXT, encoding="utf-8")
+    except OSError:
+        pass
 
 
 def logs_directory():
