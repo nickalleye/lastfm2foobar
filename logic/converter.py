@@ -27,7 +27,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import unquote_plus, urlsplit
 
-from change_log import make_log_path, write_log
+from logic.change_log import make_log_path, write_log
 
 LASTFM_JSON = "lastfm.json"
 LIBRARY_TXT = "library.txt"
@@ -500,11 +500,12 @@ def convert(
     library_path=None,
     playback_path=None
 ):
-    from scrobble_db import (
+    from logic.scrobble_db import (
         SCROBBLE_DB,
         get_latest_scrobble,
         load_stats,
     )
+    from logic.session_history import record_operation
 
     def log(*values):
         if progress_callback is None:
@@ -706,6 +707,7 @@ def convert(
         flags=re.DOTALL
     )
 
+    record_operation("Convert", files=(output_path,))
     with output_path.open("w", encoding="utf-8", newline="") as f:
         f.write(xml)
 

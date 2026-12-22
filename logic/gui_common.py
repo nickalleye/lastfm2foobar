@@ -9,7 +9,7 @@ from queue import Empty, Queue
 from threading import Thread
 from tkinter import filedialog
 
-from scrobble_db import add_manual_scrobbles, get_latest_scrobble
+from logic.scrobble_db import add_manual_scrobbles, get_latest_scrobble
 
 
 CUSTOM_HELP_TEXT = (
@@ -30,16 +30,17 @@ _latest_json_cache = {}
 def application_directory():
     if getattr(sys, "frozen", False):
         return os.path.dirname(os.path.abspath(sys.executable))
-    return os.path.dirname(os.path.abspath(__file__))
+    # logic/ sits next to the GUI scripts in the project root
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def application_resource_path(filename):
-    resource_directory = getattr(
+    resource_root = getattr(
         sys,
         "_MEIPASS",
-        os.path.dirname(os.path.abspath(__file__))
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
     )
-    return os.path.join(resource_directory, filename)
+    return os.path.join(resource_root, "assets", filename)
 
 
 def browse_for_file(variable, title, filetypes):

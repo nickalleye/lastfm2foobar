@@ -2,13 +2,6 @@
 .idea/
 build/
 dist/
-*.spec
-
-#Change logs
-logs/
-
-#Strawberry sync
-db_backups/
 
 # Virtual environment
 .venv/
@@ -17,14 +10,8 @@ db_backups/
 __pycache__/
 *.pyc
 
-# Personal data
-scrobbles.db
-lastfm_clean.json
-library.txt
-playback_statistics.xml
-playback_statistics_import.xml
-/Lastfm2Foobar.xcf
-recenttracks-*.json
+# Personal data, generated files and logs
+userdata/
 
-
-
+# Source artwork
+/assets/Lastfm2Foobar.xcf

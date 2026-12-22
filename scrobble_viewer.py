@@ -15,9 +15,11 @@ from datetime import datetime
 from tkinter import filedialog, messagebox, ttk
 
 try:
-    from scrobble_db import SCROBBLE_DB
+    from logic.scrobble_db import SCROBBLE_DB
+    from logic.gui_common import application_directory
 except Exception:
     SCROBBLE_DB = "scrobbles.db"
+    application_directory = None
 
 
 SORT_COLUMNS_RAW = {
@@ -494,9 +496,16 @@ class ScrobbleViewer(tk.Tk):
 def main():
     path = sys.argv[1] if len(sys.argv) > 1 else None
     if path is None:
-        candidate = os.path.join(os.getcwd(), SCROBBLE_DB)
-        if os.path.isfile(candidate):
-            path = candidate
+        candidates = []
+        if application_directory is not None:
+            candidates.append(
+                os.path.join(application_directory(), "userdata", SCROBBLE_DB)
+            )
+        candidates.append(os.path.join(os.getcwd(), SCROBBLE_DB))
+        for candidate in candidates:
+            if os.path.isfile(candidate):
+                path = candidate
+                break
     app = ScrobbleViewer(path)
     app.mainloop()
 

@@ -7,10 +7,9 @@ from datetime import datetime
 import tkinter as tk
 from tkinter import messagebox
 
-from gui_common import (
+from logic.gui_common import (
     CUSTOM_HELP_TEXT,
     add_pasted_scrobbles_ui,
-    application_directory,
     application_resource_path,
     browse_for_file,
     get_latest_json_entry,
@@ -19,13 +18,15 @@ from gui_common import (
     run_background_task,
     show_context_menu,
 )
-from scrobble_db import (
+from logic.scrobble_db import (
     SCROBBLE_DB,
     get_latest_scrobble,
     import_lastfm_json,
     merge_strawberry_stats,
 )
-from sync_strawberry import sync_strawberry
+from logic.sync_strawberry import sync_strawberry
+from logic.session_history import begin_session, undo_all
+from logic.change_log import userdata_directory
 
 
 def convert():
@@ -250,6 +251,26 @@ def refresh_latest_info():
     )
 
 
+def revert_recent_changes():
+    output_box.delete("1.0", tk.END)
+    try:
+        labels = undo_all()
+    except Exception as error:
+        output_box.insert(tk.END, f"❌ Revert failed:\n{error}")
+        return
+    if not labels:
+        output_box.insert(
+            tk.END,
+            "Nothing to revert: no changes have been made in this session."
+        )
+        return
+    output_box.insert(tk.END, "Session changes reverted:\n\n")
+    for label in labels:
+        output_box.insert(tk.END, f"  {label} reverted\n")
+    output_box.insert(tk.END, "\nAll files restored to their session start state.")
+    refresh_latest_info()
+
+
 def toggle_custom_panel():
     if custom_panel.winfo_ismapped():
         custom_panel.pack_forget()
@@ -259,6 +280,7 @@ def toggle_custom_panel():
 
 
 root = tk.Tk()
+begin_session()
 
 root.title(
     f"Last.fm → Strawberry v{APP_VERSION}"
@@ -312,12 +334,12 @@ file_types = {
     "strawberry": [("SQLite database", "*.db"), ("All files", "*.*")],
 }
 
-app_directory = application_directory()
+userdata = userdata_directory()
 lastfm_path = tk.StringVar(
-    value=os.path.normpath(os.path.join(app_directory, "lastfm.json"))
+    value=os.path.normpath(os.path.join(userdata, "lastfm.json"))
 )
 scrobble_db_path = tk.StringVar(
-    value=os.path.normpath(os.path.join(app_directory, SCROBBLE_DB))
+    value=os.path.normpath(os.path.join(userdata, SCROBBLE_DB))
 )
 db_path = tk.StringVar(
     value=os.path.expanduser(
@@ -483,14 +505,6 @@ sync_button = tk.Button(
 )
 sync_button.pack(side="left", padx=3)
 
-action_buttons = (
-    convert_button,
-    import_button,
-    add_button,
-    sync_button,
-    ok_button
-)
-
 custom_update_button = tk.Button(
     custom_buttons_frame,
     text="Refresh",
@@ -499,6 +513,24 @@ custom_update_button = tk.Button(
     width=22
 )
 custom_update_button.pack(side="left", padx=3)
+
+revert_button = tk.Button(
+    custom_buttons_frame,
+    text="Revert recent\nchanges",
+    command=revert_recent_changes,
+    height=2,
+    width=22
+)
+revert_button.pack(side="left", padx=3, before=custom_update_button)
+
+action_buttons = (
+    convert_button,
+    import_button,
+    add_button,
+    sync_button,
+    revert_button,
+    ok_button
+)
 
 custom_status = tk.Label(
     custom_panel,

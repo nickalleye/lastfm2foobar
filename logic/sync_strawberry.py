@@ -8,9 +8,16 @@ import shutil
 from datetime import datetime
 from pathlib import Path
 
-from change_log import format_unix_time, make_log_path, numbered, write_log
-from converter import make_track_key
-from scrobble_db import load_stats
+from logic.change_log import (
+    format_unix_time,
+    make_log_path,
+    numbered,
+    userdata_directory,
+    write_log,
+)
+from logic.converter import make_track_key
+from logic.scrobble_db import load_stats
+from logic.session_history import record_operation
 
 
 def sync_strawberry(
@@ -33,7 +40,7 @@ def sync_strawberry(
     if not dry_run:
         # Create a timestamped backup of the database before modifying it
         if backup_dir is None:
-            backup_dir = Path(__file__).resolve().parent / "db_backups"
+            backup_dir = userdata_directory() / "db_backups"
         backup_dir = Path(backup_dir)
         backup_dir.mkdir(parents=True, exist_ok=True)
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -80,6 +87,12 @@ def sync_strawberry(
     if not dry_run:
         conn.commit()
     conn.close()
+
+    if not dry_run and backup_path is not None:
+        record_operation(
+            "Strawberry sync",
+            backups=((db_path_obj, backup_path),),
+        )
 
     details_section = [
         "Files:",

@@ -1,20 +1,27 @@
 import json
 import os
 import sqlite3
+import sys
 import tempfile
 import unittest
 from datetime import datetime, UTC
 from pathlib import Path
 
-from change_log import LOGS_DIRECTORY_ENV, format_unix_time
-from converter import convert
-from scrobble_db import (
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from logic.change_log import (
+    HISTORY_DIRECTORY_ENV,
+    LOGS_DIRECTORY_ENV,
+    format_unix_time,
+)
+from logic.converter import convert
+from logic.scrobble_db import (
     add_manual_scrobbles,
     import_lastfm_json,
     merge_foobar_stats,
     merge_strawberry_stats,
 )
-from sync_strawberry import sync_strawberry
+from logic.sync_strawberry import sync_strawberry
 
 
 NL = chr(10)
@@ -31,15 +38,23 @@ STRAWBERRY_DB_LOG_PATTERN = r"^strawberry_sync_log_[0-9]{8}_[0-9]{6}[.]txt$"
 class ChangeLogTests(unittest.TestCase):
     def setUp(self):
         self._previous_logs_dir = os.environ.get(LOGS_DIRECTORY_ENV)
+        self._previous_history_dir = os.environ.get(HISTORY_DIRECTORY_ENV)
         self._logs_directory = tempfile.TemporaryDirectory()
         os.environ[LOGS_DIRECTORY_ENV] = self._logs_directory.name
+        self._history_directory = tempfile.TemporaryDirectory()
+        os.environ[HISTORY_DIRECTORY_ENV] = self._history_directory.name
 
     def tearDown(self):
         if self._previous_logs_dir is None:
             os.environ.pop(LOGS_DIRECTORY_ENV, None)
         else:
             os.environ[LOGS_DIRECTORY_ENV] = self._previous_logs_dir
+        if self._previous_history_dir is None:
+            os.environ.pop(HISTORY_DIRECTORY_ENV, None)
+        else:
+            os.environ[HISTORY_DIRECTORY_ENV] = self._previous_history_dir
         self._logs_directory.cleanup()
+        self._history_directory.cleanup()
 
     def test_manual_scrobbles_log_lists_inserted_tracks(self):
         with tempfile.TemporaryDirectory() as directory:

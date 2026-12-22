@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 import tempfile
 import time
 import unittest
@@ -10,12 +11,14 @@ os.environ["TZ"] = "UTC"
 if hasattr(time, "tzset"):
     time.tzset()
 
-from converter import (
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from logic.converter import (
     convert,
     normalize,
     parse_custom_scrobbles,
 )
-from scrobble_db import (
+from logic.scrobble_db import (
     add_manual_scrobbles,
     connect,
     import_lastfm_json,
@@ -29,15 +32,25 @@ class IsolatedLogsTestCase(unittest.TestCase):
         self._previous_logs_dir = os.environ.get(
             "LASTFM2FOOBAR_LOGS_DIR"
         )
+        self._previous_history_dir = os.environ.get(
+            "LASTFM2FOOBAR_HISTORY_DIR"
+        )
         self._logs_directory = tempfile.TemporaryDirectory()
         os.environ["LASTFM2FOOBAR_LOGS_DIR"] = self._logs_directory.name
+        self._history_directory = tempfile.TemporaryDirectory()
+        os.environ["LASTFM2FOOBAR_HISTORY_DIR"] = self._history_directory.name
 
     def tearDown(self):
         if self._previous_logs_dir is None:
             os.environ.pop("LASTFM2FOOBAR_LOGS_DIR", None)
         else:
             os.environ["LASTFM2FOOBAR_LOGS_DIR"] = self._previous_logs_dir
+        if self._previous_history_dir is None:
+            os.environ.pop("LASTFM2FOOBAR_HISTORY_DIR", None)
+        else:
+            os.environ["LASTFM2FOOBAR_HISTORY_DIR"] = self._previous_history_dir
         self._logs_directory.cleanup()
+        self._history_directory.cleanup()
 
 
 class CustomScrobbleTests(IsolatedLogsTestCase):

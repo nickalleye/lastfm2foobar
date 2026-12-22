@@ -20,13 +20,14 @@ from datetime import datetime, UTC
 from html import unescape
 from pathlib import Path
 
-from change_log import (
+from logic.change_log import (
     format_unix_time,
     make_log_path,
     numbered,
     write_log,
 )
-from converter import normalize, parse_custom_scrobbles
+from logic.converter import normalize, parse_custom_scrobbles
+from logic.session_history import record_operation
 
 
 SCROBBLE_DB = "scrobbles.db"
@@ -336,6 +337,8 @@ def import_lastfm_json(json_path, db_path, progress_callback=None):
     overwritten_lines = []
     imported_at = _now()
 
+    record_operation("JSON import", files=(db_path,))
+
     conn = connect(db_path)
     cur = conn.cursor()
     try:
@@ -448,6 +451,8 @@ def add_manual_scrobbles(db_path, text, now=None):
     skipped = 0
     inserted_lines = []
     imported_at = _now()
+
+    record_operation("Manual add", files=(db_path,))
 
     conn = connect(db_path)
     cur = conn.cursor()
@@ -679,6 +684,7 @@ def merge_foobar_stats(db_path, library_path, playback_path,
 
     conn = connect(db_path)
     try:
+        record_operation("Foobar sync", files=(db_path,))
         upsert = _upsert_player_records(conn, records)
     finally:
         conn.close()
@@ -786,6 +792,7 @@ def merge_strawberry_stats(db_path, strawberry_db_path,
 
     conn = connect(db_path)
     try:
+        record_operation("Strawberry sync", files=(db_path,))
         upsert = _upsert_player_records(conn, records)
     finally:
         conn.close()

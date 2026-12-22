@@ -88,7 +88,7 @@ STEP 4. SELECT THE FILES AND RUN LASTFM2FOOBAR.EXE
 - Download the archive from the releases page: https://github.com/nickalleye/lastfm2foobar/releases and extract Lastfm2Foobar.exe to a desired folder.
 - For convenience, you can move the files from the first 3 steps into the folder with lastfm2foobar.exe.
 - Run Lastfm2Foobar.exe. Use Browse... to select the Last.fm JSON export, the foobar2000 library text export, and the Playback Statistics XML export.
-- If library.txt and playback_statistics.xml are already in the same folder as the app, you don't have to Browse... for these 2.
+- If library.txt and playback_statistics.xml are already in the userdata folder, you don't have to Browse... for these 2.
 - If you want a smaller, editable export, select the original JSON and click JSON Cleanup. Choose a separate output file; the original is left unchanged. The cleaned file keeps artist, album, track name, and date fields used by the converter, and removes image links and other Last.fm metadata.
 - You can keep this smaller file as your easily readable local Last.fm database and edit it - both manually and with this app.
 - Press Convert.

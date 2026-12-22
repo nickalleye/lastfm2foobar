@@ -13,17 +13,38 @@ from pathlib import Path
 
 
 LOGS_DIRECTORY_ENV = "LASTFM2FOOBAR_LOGS_DIR"
+HISTORY_DIRECTORY_ENV = "LASTFM2FOOBAR_HISTORY_DIR"
 
 
 def application_directory():
     if getattr(sys, "frozen", False):
         return Path(sys.executable).resolve().parent
-    return Path(__file__).resolve().parent
+    # logic/ sits next to the GUI scripts in the project root
+    return Path(__file__).resolve().parent.parent
+
+
+def userdata_directory():
+    directory = application_directory() / "userdata"
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory
 
 
 def logs_directory():
     override = os.environ.get(LOGS_DIRECTORY_ENV)
-    directory = Path(override) if override else application_directory() / "logs"
+    directory = (
+        Path(override) if override
+        else userdata_directory() / "logs"
+    )
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory
+
+
+def history_directory():
+    override = os.environ.get(HISTORY_DIRECTORY_ENV)
+    directory = (
+        Path(override) if override
+        else userdata_directory() / "session_history"
+    )
     directory.mkdir(parents=True, exist_ok=True)
     return directory
 

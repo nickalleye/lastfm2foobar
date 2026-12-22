@@ -47,6 +47,15 @@ The import XML restores:
 based on your complete Last.fm listening history.
 
 ---
+
+## Project Layout
+
+- `Lastfm2Foobar.py`, `Lastfm2Strawberry.py`, `scrobble_viewer.py` - the UI scripts (run these)
+- `logic/` - conversion, database and sync logic plus the unit tests
+- `assets/` - application icons
+- `userdata/` - your data: exports, `scrobbles.db`, generated XML, change logs, backups
+
+---
 ## ⚠️It is strongly recommended to not scrobble any music until the process is finished⚠️
 
 ---
@@ -105,7 +114,7 @@ Save the file anywhere and name it `playback_statistics.xml` (for convenience). 
 - For convenience, you can move the files from the first 3 steps into the folder with lastfm2foobar.exe.
 - Run `Lastfm2Foobar.exe`. Use **Browse...** to select the Last.fm JSON export,
 the foobar2000 library text export, and the Playback Statistics XML export. 
-- If `library.txt` and `playback_statistics.xml` are already in the same folder as the app, you don't have to `Browse...` for these 2. 
+- If `library.txt` and `playback_statistics.xml` are already in the `userdata` folder, you don't have to `Browse...` for these 2. 
 - Press `Import JSON to DB` to update your local scrobbles database, which you can later on edit with this tool
 - Press `Convert`
 - The generated `playback_statistics_import.xml` and `playback_statistics_log_XXXX.txt` are saved

@@ -46,7 +46,7 @@ python3 Lastfm2Strawberry.py
 
 Expected: the GUI opens. Workflow fully functional.
 
-Both tools store scrobbles in a local SQLite database (`scrobbles.db`, next to the app by default):
+Both tools store scrobbles in a local SQLite database (`scrobbles.db`, in the `userdata/` folder by default):
 
 1. **Import JSON to DB** - import the raw Last.fm JSON export (each scrobble gets an id, timestamps stay in UTC; re-importing is idempotent and overwrites matching manual entries).
 2. **Add recent scrobbles** (optional) - paste tracks from Last.fm into the same database.
@@ -56,7 +56,7 @@ Both tools store scrobbles in a local SQLite database (`scrobbles.db`, next to t
 Verify the database:
 
 ```bash
-sqlite3 scrobbles.db "SELECT COUNT(*) FROM scrobbles;"
+sqlite3 userdata/scrobbles.db "SELECT COUNT(*) FROM scrobbles;"
 ```
 
 Sanity-check that artist / album / track fields survived and non-ASCII (Cyrillic, emoji, etc.) is intact.
@@ -72,7 +72,7 @@ Name=Lastfm2Foobar
 Comment=Last.fm scrobbles -> foobar2000 Playback Statistics
 Exec="/absolute/path/to/lastfm2foobar/.venv/bin/python" "/absolute/path/to/lastfm2foobar/Lastfm2Foobar.py"
 Path=/absolute/path/to/lastfm2foobar
-Icon=/absolute/path/to/lastfm2foobar/Lastfm2Foobar.png
+Icon=/absolute/path/to/lastfm2foobar/assets/Lastfm2Foobar.png
 Terminal=false
 Categories=Utility;AudioVideo;
 ```
@@ -93,14 +93,14 @@ gtk-launch lastfm2foobar.desktop
 
 ## Icon
 
-The repo ships Lastfm2Foobar.ico (Windows format). GTK usually reads .ico, but a PNG is safer:
+The repo ships `assets/Lastfm2Foobar.ico` (Windows format). GTK usually reads .ico, but a PNG is safer:
 
 ```bash
-convert Lastfm2Foobar.ico Lastfm2Foobar.png   # imagemagick
+convert assets/Lastfm2Foobar.ico assets/Lastfm2Foobar.png   # imagemagick
 ```
 # or
 ```bash
-ffmpeg -i Lastfm2Foobar.ico Lastfm2Foobar.png
+ffmpeg -i assets/Lastfm2Foobar.ico assets/Lastfm2Foobar.png
 ```
 
 # TL;DR
