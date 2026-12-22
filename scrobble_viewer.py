@@ -135,8 +135,8 @@ class ScrobbleViewer(tk.Tk):
         self.agg_tab = tk.Frame(self.notebook)
         self.players_tab = tk.Frame(self.notebook)
         self.stats_tab = tk.Frame(self.notebook)
-        self.notebook.add(self.raw_tab, text="Scrobbles")
-        self.notebook.add(self.agg_tab, text="Tracks (aggregate)")
+        self.notebook.add(self.raw_tab, text="Recent scrobbles")
+        self.notebook.add(self.agg_tab, text="Total scrobbles")
         self.notebook.add(self.players_tab, text="player_stats")
         self.notebook.add(self.stats_tab, text="Summary")
 
@@ -276,7 +276,7 @@ class ScrobbleViewer(tk.Tk):
         except ValueError:
             return
         self.refresh_raw(start, end)
-        self.refresh_agg()
+        self.refresh_agg(start, end)
         self.refresh_players()
         self.refresh_stats()
 
@@ -293,7 +293,11 @@ class ScrobbleViewer(tk.Tk):
             self.agg_sort = (col, not self.agg_sort[1])
         else:
             self.agg_sort = (col, True)
-        self.refresh_agg()
+        try:
+            start, end = self._date_bounds()
+        except ValueError:
+            return
+        self.refresh_agg(start, end)
 
     def refresh_raw(self, start, end):
         conn = self.conn
@@ -319,16 +323,14 @@ class ScrobbleViewer(tk.Tk):
             text=f"Scrobbles shown: {len(rows):,} (limit 50,000) | {self.db_path}"
         )
 
-    def refresh_agg(self):
+    def refresh_agg(self, start=None, end=None):
         conn = self.conn
         if conn is None:
             return
         for row in self.agg_tree.get_children():
             self.agg_tree.delete(row)
         key, desc = self.agg_sort
-        # aggregate view always uses the scrobble filters (except date on
-        # last/first range - filters apply to individual scrobble rows)
-        where, params = self._where_clause(None, None)
+        where, params = self._where_clause(start, end)
         order_col = SORT_COLUMNS_AGG.get(key, "count")
         sql = f"""
             SELECT artist_key, title_key,
