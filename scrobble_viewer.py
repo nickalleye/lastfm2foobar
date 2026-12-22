@@ -174,10 +174,13 @@ class ScrobbleViewer(tk.Tk):
         frame.pack(fill="both", expand=True)
         tree = ttk.Treeview(frame, columns=columns, show="headings")
         for col, heading, width in zip(columns, headings, widths):
-            tree.heading(
-                col, text=heading,
-                command=(lambda c=col: sort_callback(c)) if sort_callback else None
-            )
+            if sort_callback is not None:
+                tree.heading(
+                    col, text=heading,
+                    command=lambda c=col: sort_callback(c)
+                )
+            else:
+                tree.heading(col, text=heading)
             tree.column(col, width=width, anchor="w")
         scroll_y = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
         scroll_x = ttk.Scrollbar(frame, orient="horizontal", command=tree.xview)
@@ -293,6 +296,9 @@ class ScrobbleViewer(tk.Tk):
         self.refresh_agg()
 
     def refresh_raw(self, start, end):
+        conn = self.conn
+        if conn is None:
+            return
         for row in self.raw_tree.get_children():
             self.raw_tree.delete(row)
         key, desc = self.raw_sort
@@ -303,7 +309,7 @@ class ScrobbleViewer(tk.Tk):
             f"{where} ORDER BY {sql_col} {'DESC' if desc else 'ASC'}, id "
             "LIMIT 50000"
         )
-        rows = self.conn.execute(sql, params).fetchall()
+        rows = conn.execute(sql, params).fetchall()
         for uts, artist, album, title, source, row_id in rows:
             self.raw_tree.insert("", "end", values=(
                 format_time(uts), artist or "", album or "", title or "",
@@ -314,6 +320,9 @@ class ScrobbleViewer(tk.Tk):
         )
 
     def refresh_agg(self):
+        conn = self.conn
+        if conn is None:
+            return
         for row in self.agg_tree.get_children():
             self.agg_tree.delete(row)
         key, desc = self.agg_sort
@@ -330,7 +339,7 @@ class ScrobbleViewer(tk.Tk):
             GROUP BY artist_key, title_key
         """
         scrobbles = {}
-        for artist_key, title_key, artist, title, count, first, last in self.conn.execute(
+        for artist_key, title_key, artist, title, count, first, last in conn.execute(
             sql, params
         ):
             scrobbles[(artist_key, title_key)] = {
@@ -338,7 +347,7 @@ class ScrobbleViewer(tk.Tk):
                 "count": count, "first": first, "last": last,
             }
         player = {}
-        for artist_key, title_key, artist, title, playcount, lastplayed in self.conn.execute(
+        for artist_key, title_key, artist, title, playcount, lastplayed in conn.execute(
             """
             SELECT artist_key, title_key, artist, title, playcount, lastplayed
             FROM player_stats
@@ -354,8 +363,10 @@ class ScrobbleViewer(tk.Tk):
         for k in keys:
             s = scrobbles.get(k)
             p = player.get(k)
-            artist = (s or p)["artist"]
-            title = (s or p)["title"]
+            base = s if s is not None else p
+            assert base is not None
+            artist = base["artist"]
+            title = base["title"]
             s_count = s["count"] if s else 0
             p_count = p["playcount"] if p else 0
             total = max(s_count, p_count)
@@ -390,9 +401,12 @@ class ScrobbleViewer(tk.Tk):
             ))
 
     def refresh_players(self):
+        conn = self.conn
+        if conn is None:
+            return
         for row in self.players_tree.get_children():
             self.players_tree.delete(row)
-        for artist, album, title, playcount, lastplayed, updated_at in self.conn.execute(
+        for artist, album, title, playcount, lastplayed, updated_at in conn.execute(
             """
             SELECT artist, album, title, playcount, lastplayed, updated_at
             FROM player_stats ORDER BY lastplayed DESC LIMIT 50000
@@ -404,16 +418,19 @@ class ScrobbleViewer(tk.Tk):
             ))
 
     def refresh_stats(self):
+        conn = self.conn
+        if conn is None:
+            return
         self.stats_text.delete("1.0", tk.END)
         lines = [f"База: {self.db_path}", ""]
         for table in ("scrobbles", "player_stats"):
             try:
-                count = self.conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+                count = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
                 lines.append(f"{table}: {count:,} строк")
             except sqlite3.Error as e:
                 lines.append(f"{table}: ошибка — {e}")
         try:
-            rows = self.conn.execute(
+            rows = conn.execute(
                 "SELECT source, COUNT(*) FROM scrobbles GROUP BY source"
             ).fetchall()
             lines.append("")
@@ -423,7 +440,7 @@ class ScrobbleViewer(tk.Tk):
         except sqlite3.Error as e:
             lines.append(f"Ошибка: {e}")
         try:
-            rows = self.conn.execute(
+            rows = conn.execute(
                 "SELECT COUNT(DISTINCT artist_key || '|' || title_key) FROM scrobbles"
             ).fetchone()[0]
             lines.append("")
@@ -432,7 +449,7 @@ class ScrobbleViewer(tk.Tk):
             pass
         for pragma in ("page_count", "page_size", "freelist_count", "user_version"):
             try:
-                value = self.conn.execute(f"PRAGMA {pragma}").fetchone()[0]
+                value = conn.execute(f"PRAGMA {pragma}").fetchone()[0]
                 lines.append(f"{pragma}: {value:,}")
             except sqlite3.Error:
                 pass
