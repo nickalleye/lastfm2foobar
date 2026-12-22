@@ -2,13 +2,14 @@
 # Version: 2.0.0
 APP_VERSION = "2.0.0"
 
+import html
 import os
 import re
-import html
 import tkinter as tk
-from tkinter import messagebox
 from datetime import datetime
+from tkinter import messagebox
 
+from logic.change_log import userdata_directory
 from logic.converter import convert as run_conversion
 from logic.gui_common import (
     CUSTOM_HELP_TEXT,
@@ -28,7 +29,6 @@ from logic.scrobble_db import (
     merge_foobar_stats,
 )
 from logic.session_history import begin_session, undo_all
-from logic.change_log import userdata_directory
 
 
 def convert():

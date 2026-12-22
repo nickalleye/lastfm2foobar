@@ -15,8 +15,8 @@ from datetime import datetime
 from tkinter import filedialog, messagebox, ttk
 
 try:
-    from logic.scrobble_db import SCROBBLE_DB
     from logic.gui_common import application_directory
+    from logic.scrobble_db import SCROBBLE_DB
 except Exception:
     SCROBBLE_DB = "scrobbles.db"
     application_directory = None

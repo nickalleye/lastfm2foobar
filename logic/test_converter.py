@@ -4,7 +4,7 @@ import sys
 import tempfile
 import time
 import unittest
-from datetime import datetime, timedelta, UTC
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 os.environ["TZ"] = "UTC"
@@ -26,6 +26,7 @@ from logic.scrobble_db import (
     merge_foobar_stats,
     merge_strawberry_stats,
 )
+
 
 class IsolatedLogsTestCase(unittest.TestCase):
     def setUp(self):

@@ -2,9 +2,9 @@
 Sync play counts from scrobbles.db into Strawberry's SQLite database.
 Run with Strawberry closed. Backup strawberry.db first.
 """
+import shutil
 import sqlite3
 import sys
-import shutil
 from datetime import datetime
 from pathlib import Path
 

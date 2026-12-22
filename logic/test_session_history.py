@@ -2,7 +2,6 @@ import os
 import sys
 import tempfile
 import unittest
-from datetime import UTC, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -16,7 +15,6 @@ from logic.scrobble_db import (
 )
 from logic.session_history import begin_session, undo_all, undo_last
 from logic.sync_strawberry import sync_strawberry
-
 
 NL = chr(10)
 

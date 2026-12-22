@@ -4,7 +4,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
-from datetime import datetime, UTC
+from datetime import UTC, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -22,7 +22,6 @@ from logic.scrobble_db import (
     merge_strawberry_stats,
 )
 from logic.sync_strawberry import sync_strawberry
-
 
 NL = chr(10)
 

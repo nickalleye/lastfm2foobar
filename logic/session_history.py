@@ -29,7 +29,6 @@ from pathlib import Path
 
 from logic.change_log import history_directory
 
-
 BACKUPS_DIRECTORY = "backups"
 _entries = []
 _counter = 0

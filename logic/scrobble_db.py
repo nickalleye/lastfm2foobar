@@ -16,7 +16,7 @@ for display.
 import json
 import re
 import sqlite3
-from datetime import datetime, UTC
+from datetime import UTC, datetime
 from html import unescape
 from pathlib import Path
 
@@ -28,7 +28,6 @@ from logic.change_log import (
 )
 from logic.converter import normalize, parse_custom_scrobbles
 from logic.session_history import record_operation
-
 
 SCROBBLE_DB = "scrobbles.db"
 SCHEMA_VERSION = 2

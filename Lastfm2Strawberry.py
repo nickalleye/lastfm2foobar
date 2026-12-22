@@ -3,10 +3,11 @@
 APP_VERSION = "2.0.0"
 
 import os
-from datetime import datetime
 import tkinter as tk
+from datetime import datetime
 from tkinter import messagebox
 
+from logic.change_log import userdata_directory
 from logic.gui_common import (
     CUSTOM_HELP_TEXT,
     add_pasted_scrobbles_ui,
@@ -24,9 +25,8 @@ from logic.scrobble_db import (
     import_lastfm_json,
     merge_strawberry_stats,
 )
-from logic.sync_strawberry import sync_strawberry
 from logic.session_history import begin_session, undo_all
-from logic.change_log import userdata_directory
+from logic.sync_strawberry import sync_strawberry
 
 
 def convert():

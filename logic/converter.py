@@ -22,8 +22,8 @@ Changelog
 """
 import re
 import unicodedata
-from html import unescape
 from datetime import datetime, timedelta
+from html import unescape
 from pathlib import Path
 from urllib.parse import unquote_plus, urlsplit
 

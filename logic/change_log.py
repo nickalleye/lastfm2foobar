@@ -11,7 +11,6 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-
 LOGS_DIRECTORY_ENV = "LASTFM2FOOBAR_LOGS_DIR"
 HISTORY_DIRECTORY_ENV = "LASTFM2FOOBAR_HISTORY_DIR"
 

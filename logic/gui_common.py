@@ -11,7 +11,6 @@ from tkinter import filedialog
 
 from logic.scrobble_db import add_manual_scrobbles, get_latest_scrobble
 
-
 CUSTOM_HELP_TEXT = (
     "Paste text copied from Last.fm, including a Markdown table or "
     "plain-text list, or use either format below:\n"
