@@ -17,7 +17,7 @@ from tkinter import filedialog, messagebox, ttk
 try:
     from logic.gui_common import application_directory
     from logic.scrobble_db import SCROBBLE_DB
-except Exception:
+except ImportError:
     SCROBBLE_DB = "scrobbles.db"
     application_directory = None
 
@@ -214,7 +214,7 @@ class ScrobbleViewer(tk.Tk):
         try:
             conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
             conn.execute("SELECT 1").fetchone()
-        except Exception as e:
+        except sqlite3.Error as e:
             messagebox.showerror("Error", f"Could not open database:\n{e}")
             return
         if self.conn is not None:

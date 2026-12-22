@@ -712,8 +712,10 @@ def convert(
         f.write(xml)
 
     changes_section = [
-        "Play count changes compared with "
-        f"{playback_path.name}:",
+        (
+            "Play count changes compared with "
+            f"{playback_path.name}:"
+        ),
         "",
     ]
     changes_section.extend(
@@ -721,8 +723,10 @@ def convert(
     )
 
     timestamp_changes_section = [
-        "Played-time changes compared with "
-        f"{playback_path.name}:",
+        (
+            "Played-time changes compared with "
+            f"{playback_path.name}:"
+        ),
         "",
     ]
     timestamp_changes_section.extend(

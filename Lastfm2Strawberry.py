@@ -61,7 +61,7 @@ def convert():
         target_uts = get_latest_db_timestamp(
             selected_files["Strawberry Database"]
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 - UI boundary: show no timestamps instead of crashing
         source_uts = None
         target_uts = None
 
@@ -212,7 +212,7 @@ def get_latest_db_entry(db_path):
         track_info = " - ".join(v for v in (artist, title) if v)
         return f"Latest entry (Strawberry DB): {track_info} | {friendly_time}"
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - surface the error in the UI
         return f"Error reading DB: {e}"
 
 
@@ -255,7 +255,7 @@ def revert_recent_changes():
     output_box.delete("1.0", tk.END)
     try:
         labels = undo_all()
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - report revert failure in the output box
         output_box.insert(tk.END, f"❌ Revert failed:\n{error}")
         return
     if not labels:
@@ -289,7 +289,7 @@ try:
     root.iconbitmap(
         application_resource_path("Lastfm2Foobar.ico")
     )
-except Exception:
+except Exception:  # noqa: BLE001, S110 - icon is optional; keep running without it
     pass
 
 root.geometry("900x850")

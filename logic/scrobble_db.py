@@ -87,7 +87,7 @@ def _track_keys(artist, title):
 
 
 def _combined_key(artist_key, title_key):
-    return "|".join((artist_key, title_key))
+    return f"{artist_key}|{title_key}"
 
 
 def _describe_track(artist, album, title):
@@ -276,12 +276,11 @@ def _iter_export_tracks(data):
     elif isinstance(data, list):
         groups = data
     else:
-        raise ValueError("Expected the Last.fm export to contain a list.")
+        raise TypeError("Expected the Last.fm export to contain a list.")
 
     for group in groups:
         if isinstance(group, dict) and isinstance(group.get("track"), list):
-            for track in group["track"]:
-                yield track
+            yield from group["track"]
 
 
 def _parse_export_track(track):

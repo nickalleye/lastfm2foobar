@@ -156,7 +156,7 @@ def get_latest_json_entry(json_path):
         _latest_json_cache[json_path] = (cache_key, result)
         return result
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - return the read error to the UI
         return f"Error reading JSON: {e}"
 
 
@@ -175,7 +175,7 @@ def get_latest_scrobble_db_entry(db_path):
         )
         return f"Latest entry (local DB): {track_info} | {friendly_time}"
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - return the read error to the UI
         return f"Error reading scrobble DB: {e}"
 
 
@@ -234,7 +234,7 @@ def run_background_task(
         try:
             result = task(report)
             messages.put(("result", result))
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - worker boundary: forward to the UI thread
             messages.put(("error", str(error)))
         finally:
             messages.put(("finished", None))
