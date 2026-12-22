@@ -1,0 +1,4 @@
+# PyInstaller spec files are Python, but they rely on names PyInstaller injects
+# when it executes the spec (Analysis, PYZ, EXE, COLLECT, ...). Static linters
+# cannot see those names, so keep Ruff out of the spec files.
+extend-exclude = ["*.spec"]

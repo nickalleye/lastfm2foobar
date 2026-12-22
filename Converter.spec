@@ -1,4 +1,6 @@
-# -*- mode: python ; coding: utf-8 -*-
+# PyInstaller injects Analysis/PYZ/EXE when it executes this spec,
+# so static analyzers cannot see them.
+# pyright: reportUndefinedVariable=false, reportUnknownVariableType=false, reportUnknownMemberType=false
 # ---------------------------------------------------------------------------
 # Build cheat sheet (run from the project root)
 # ---------------------------------------------------------------------------

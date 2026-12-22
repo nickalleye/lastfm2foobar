@@ -9,6 +9,7 @@ dist/
 # Python cache
 __pycache__/
 *.pyc
+.ruff_cache/
 
 # Personal data, generated files and logs
 userdata/
