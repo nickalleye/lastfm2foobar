@@ -323,6 +323,30 @@ class ScrobbleViewer(tk.Tk):
             text=f"Scrobbles shown: {len(rows):,} (limit 50,000) | {self.db_path}"
         )
 
+    def _player_where_clause(self, start, end):
+        """Filter player_stats by artist/album/title and lastplayed dates."""
+        clauses = []
+        params = []
+        artist = self.artist_var.get().strip()
+        album = self.album_var.get().strip()
+        title = self.title_var.get().strip()
+        if artist:
+            clauses.append("artist LIKE ?")
+            params.append(f"%{artist}%")
+        if album:
+            clauses.append("album LIKE ?")
+            params.append(f"%{album}%")
+        if title:
+            clauses.append("title LIKE ?")
+            params.append(f"%{title}%")
+        if start is not None:
+            clauses.append("lastplayed >= ?")
+            params.append(start)
+        if end is not None:
+            clauses.append("lastplayed <= ?")
+            params.append(end)
+        return ("WHERE " + " AND ".join(clauses)) if clauses else "", params
+
     def refresh_agg(self, start=None, end=None):
         conn = self.conn
         if conn is None:
@@ -349,11 +373,20 @@ class ScrobbleViewer(tk.Tk):
                 "count": count, "first": first, "last": last,
             }
         player = {}
+        source = self.source_var.get().strip()
+        if source and source != "all":
+            # Source filter only applies to scrobbles; player-only tracks
+            # cannot match it, so skip them entirely.
+            player_sql = "SELECT artist_key, title_key, artist, title, playcount, lastplayed FROM player_stats WHERE 0"
+            player_params = []
+        else:
+            p_where, player_params = self._player_where_clause(start, end)
+            player_sql = (
+                "SELECT artist_key, title_key, artist, title, playcount, lastplayed "
+                f"FROM player_stats {p_where}"
+            )
         for artist_key, title_key, artist, title, playcount, lastplayed in conn.execute(
-            """
-            SELECT artist_key, title_key, artist, title, playcount, lastplayed
-            FROM player_stats
-            """
+            player_sql, player_params
         ):
             player[(artist_key, title_key)] = {
                 "artist": artist, "title": title,
