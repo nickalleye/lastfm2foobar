@@ -32,6 +32,7 @@ SORT_COLUMNS_RAW = {
 
 SORT_COLUMNS_AGG = {
     "artist": "artist",
+    "album": "album",
     "title": "title",
     "count": "count",
     "first": "first_uts",
@@ -63,9 +64,9 @@ def parse_local_to_unix(text):
                      "(expected YYYY-MM-DD or YYYY-MM-DD HH:MM[:SS])")
 
 
-class ScrobbleViewer(tk.Tk):
-    def __init__(self, db_path=None):
-        super().__init__()
+class ScrobbleViewer(tk.Toplevel):
+    def __init__(self, db_path=None, master=None):
+        super().__init__(master)
         self.title("scrobbles.db viewer")
         self.geometry("1200x750")
         self.minsize(900, 500)
@@ -73,9 +74,16 @@ class ScrobbleViewer(tk.Tk):
         self.conn = None
         self.raw_sort = ("time", True)          # (sort key, descending)
         self.agg_sort = ("count", True)
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
         self._build_ui()
         if db_path:
             self.open_db(db_path)
+
+    def _on_close(self):
+        if self.conn is not None:
+            self.conn.close()
+            self.conn = None
+        self.destroy()
 
     # ---------- UI ----------
     def _build_ui(self):
@@ -152,13 +160,19 @@ class ScrobbleViewer(tk.Tk):
         self.raw_tree.heading("time", text="Time ▼")
         self.agg_tree = self._make_tree(
             self.agg_tab,
-            columns=("artist", "title", "count", "first", "last", "scrobbles", "player"),
-            headings=("Artist", "Title", "Plays", "First", "Last",
-                      "from scrobbles", "from player"),
-            widths=(220, 300, 110, 150, 150, 100, 100),
+            columns=("artist", "title", "album", "count", "first", "last"),
+            headings=("Artist", "Title", "Album", "Plays", "First", "Last"),
+            widths=(200, 260, 200, 90, 140, 140),
             sort_callback=lambda col: self._sort_agg(col),
         )
         self.agg_tree.heading("count", text="Plays ▼")
+        self.mismatch_var = tk.BooleanVar(value=False)
+        self.mismatch_button = tk.Button(
+            self.agg_tab,
+            text="Show mismatches only",
+            command=self.toggle_agg_mismatches,
+        )
+        self.mismatch_button.pack(side="top", anchor="w", padx=4, pady=(0, 4), before=self.agg_tree.master)
         self.players_tree = self._make_tree(
             self.players_tab,
             columns=("artist", "album", "title", "playcount", "lastplayed", "updated_at"),
@@ -173,7 +187,7 @@ class ScrobbleViewer(tk.Tk):
 
     def _make_tree(self, parent, columns, headings, widths, sort_callback=None):
         frame = tk.Frame(parent)
-        frame.pack(fill="both", expand=True)
+        frame.pack(side="top", fill="both", expand=True)
         tree = ttk.Treeview(frame, columns=columns, show="headings")
         for col, heading, width in zip(columns, headings, widths):
             if sort_callback is not None:
@@ -190,7 +204,42 @@ class ScrobbleViewer(tk.Tk):
         scroll_y.pack(side="right", fill="y")
         scroll_x.pack(side="bottom", fill="x")
         tree.pack(side="left", fill="both", expand=True)
+        tree.bind("<Button-3>", lambda e, t=tree: self._tree_context_menu(e, t))
         return tree
+
+    def _tree_context_menu(self, event, tree):
+        row = tree.identify_row(event.y)
+        if not row:
+            return
+        tree.selection_set(row)
+        tree.focus(row)
+        menu = tk.Menu(self, tearoff=0)
+        menu.add_command(
+            label="Copy row",
+            command=lambda: self._copy_tree_row(tree, row)
+        )
+        selected = tree.selection()
+        if len(selected) > 1:
+            menu.add_command(
+                label=f"Copy selected rows ({len(selected)})",
+                command=lambda: self._copy_tree_rows(tree, selected)
+            )
+        menu.tk_popup(event.x_root, event.y_root)
+        menu.grab_release()
+
+    def _copy_tree_row(self, tree, row):
+        self._copy_tree_rows(tree, (row,))
+
+    def _copy_tree_rows(self, tree, rows):
+        lines = []
+        for row in rows:
+            values = tree.item(row, "values")
+            lines.append("\t".join(str(v) for v in values))
+        text = "\n".join(lines)
+        self.clipboard_clear()
+        self.clipboard_append(text)
+        self.update_idletasks()
+        self.status.config(text=f"Copied {len(lines)} row(s)")
 
     # ---------- DB ----------
     def browse(self):
@@ -290,6 +339,18 @@ class ScrobbleViewer(tk.Tk):
             self.raw_sort = (key, True)
         self.refresh()
 
+    def toggle_agg_mismatches(self):
+        self.mismatch_var.set(not self.mismatch_var.get())
+        self.mismatch_button.config(
+            text=("Showing mismatches only" if self.mismatch_var.get()
+                  else "Show mismatches only")
+        )
+        try:
+            start, end = self._date_bounds()
+        except ValueError:
+            return
+        self.refresh_agg(start, end)
+
     def _sort_agg(self, col):
         if self.agg_sort[0] == col:
             self.agg_sort = (col, not self.agg_sort[1])
@@ -360,18 +421,18 @@ class ScrobbleViewer(tk.Tk):
         order_col = SORT_COLUMNS_AGG.get(key, "count")
         sql = f"""
             SELECT artist_key, title_key,
-                   MIN(artist), MIN(title),
+                   MIN(artist), MIN(NULLIF(album, '')), MIN(title),
                    COUNT(*), MIN(uts), MAX(uts)
             FROM scrobbles
             {where}
             GROUP BY artist_key, title_key
         """
         scrobbles = {}
-        for artist_key, title_key, artist, title, count, first, last in conn.execute(
+        for artist_key, title_key, artist, album, title, count, first, last in conn.execute(
             sql, params
         ):
             scrobbles[(artist_key, title_key)] = {
-                "artist": artist, "title": title,
+                "artist": artist, "album": album, "title": title,
                 "count": count, "first": first, "last": last,
             }
         player = {}
@@ -379,19 +440,22 @@ class ScrobbleViewer(tk.Tk):
         if source and source != "all":
             # Source filter only applies to scrobbles; player-only tracks
             # cannot match it, so skip them entirely.
-            player_sql = "SELECT artist_key, title_key, artist, title, playcount, lastplayed FROM player_stats WHERE 0"
+            player_sql = (
+                "SELECT artist_key, title_key, artist, album, title, playcount, "
+                "lastplayed FROM player_stats WHERE 0"
+            )
             player_params = []
         else:
             p_where, player_params = self._player_where_clause(start, end)
             player_sql = (
-                "SELECT artist_key, title_key, artist, title, playcount, lastplayed "
+                "SELECT artist_key, title_key, artist, album, title, playcount, lastplayed "
                 f"FROM player_stats {p_where}"
             )
-        for artist_key, title_key, artist, title, playcount, lastplayed in conn.execute(
+        for artist_key, title_key, artist, album, title, playcount, lastplayed in conn.execute(
             player_sql, player_params
         ):
             player[(artist_key, title_key)] = {
-                "artist": artist, "title": title,
+                "artist": artist, "album": album, "title": title,
                 "playcount": playcount or 0, "lastplayed": lastplayed,
             }
 
@@ -404,6 +468,9 @@ class ScrobbleViewer(tk.Tk):
             assert base is not None
             artist = base["artist"]
             title = base["title"]
+            album = base.get("album") or ""
+            if s is not None and not album:
+                album = s.get("album") or ""
             s_count = s["count"] if s else 0
             p_count = p["playcount"] if p else 0
             total = max(s_count, p_count)
@@ -414,7 +481,8 @@ class ScrobbleViewer(tk.Tk):
                 if first is None:
                     first = p["lastplayed"]
             merged.append({
-                "artist": artist or "", "title": title or "",
+                "artist": artist or "", "album": album,
+                "title": title or "",
                 "count": total, "first_uts": first, "last_uts": last,
                 "scrobble_count": s_count, "player_count": p_count,
             })
@@ -430,11 +498,12 @@ class ScrobbleViewer(tk.Tk):
             return (0, str(value).lower())
 
         merged.sort(key=sort_value, reverse=desc)
+        if self.mismatch_var.get():
+            merged = [m for m in merged if m["scrobble_count"] != m["player_count"]]
         for item in merged:
             self.agg_tree.insert("", "end", values=(
-                item["artist"], item["title"], item["count"],
+                item["artist"], item["title"], item["album"], item["count"],
                 format_time(item["first_uts"]), format_time(item["last_uts"]),
-                item["scrobble_count"], item["player_count"]
             ))
 
     def refresh_players(self):
@@ -506,8 +575,11 @@ def main():
             if os.path.isfile(candidate):
                 path = candidate
                 break
-    app = ScrobbleViewer(path)
-    app.mainloop()
+    root = tk.Tk()
+    root.withdraw()
+    app = ScrobbleViewer(path, master=root)
+    app.protocol("WM_DELETE_WINDOW", root.destroy)
+    root.mainloop()
 
 
 if __name__ == "__main__":

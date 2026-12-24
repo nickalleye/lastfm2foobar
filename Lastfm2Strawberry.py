@@ -27,6 +27,7 @@ from logic.scrobble_db import (
 )
 from logic.session_history import begin_session, undo_all
 from logic.sync_strawberry import sync_strawberry
+from scrobble_viewer import ScrobbleViewer
 
 
 def convert():
@@ -183,6 +184,17 @@ def add_pasted_scrobbles():
     add_pasted_scrobbles_ui(custom_input_box, custom_status, scrobble_db_path)
 
 
+def open_scrobble_viewer():
+    path = scrobble_db_path.get().strip()
+    if not path or not os.path.isfile(path):
+        output_box.delete("1.0", tk.END)
+        output_box.insert(
+            tk.END, "Select a valid Scrobble database path first.\n"
+        )
+        return
+    ScrobbleViewer(path, master=root)
+
+
 
 def get_latest_db_entry(db_path):
     if not db_path or not os.path.isfile(db_path):
@@ -292,8 +304,8 @@ try:
 except Exception:  # noqa: BLE001, S110 - icon is optional; keep running without it
     pass
 
-root.geometry("900x850")
-root.minsize(800, 550)
+root.geometry("1050x850")
+root.minsize(1050, 550)
 
 frame = tk.Frame(root, padx=10, pady=10)
 frame.pack(fill="both", expand=True)
@@ -405,6 +417,15 @@ add_button = tk.Button(
     width=22
 )
 add_button.pack(side="left", padx=3)
+
+viewer_button = tk.Button(
+    buttons_frame,
+    text="Open scrobble\nviewer",
+    command=open_scrobble_viewer,
+    height=2,
+    width=22
+)
+viewer_button.pack(side="left", padx=3)
 
 convert_button = tk.Button(
     buttons_frame,

@@ -63,7 +63,7 @@ based on your complete Last.fm listening history.
 
 - Open https://lastfm.ghan.nl/export/ and export your complete listening history as JSON. Could take a while and multiple attempts. 
 - The export will be automatically generated and saved in your download folder.
-- Make sure you have both foobar2000 components required for this app to work.
+- Make sure you have both foobar2000 components required for Lastfm2Foobar (check Requirements) to work.
 ---
 
 # Step 2. Export Your foobar2000 Library
@@ -111,7 +111,8 @@ Save the file anywhere and name it `playback_statistics.xml` (for convenience). 
 
 
 - Download the archive from the releases page - https://github.com/nickalleye/lastfm2foobar/releases and extract Lastfm2Foobar.exe to a desired folder.  
-- For convenience, you can move the files from the first 3 steps into the folder with lastfm2foobar.exe.
+- Launch Lastfm2Foobar.exe for it to create the `userdata` folder.
+- For convenience, you can move the files from the first 3 steps into this new `userdata` folder.
 - Run `Lastfm2Foobar.exe`. Use **Browse...** to select the Last.fm JSON export,
 the foobar2000 library text export, and the Playback Statistics XML export. 
 - If `library.txt` and `playback_statistics.xml` are already in the `userdata` folder, you don't have to `Browse...` for these 2. 
@@ -125,7 +126,7 @@ To manually add recent scrobbles to your local database (pasted from Last.fm):
 - Click the `Add recent scrobbles` button.
 - Copy the desired tracks from https://www.last.fm/user/YOURUSERNAME/library and paste them into the window as a text. The most important values are `artist`, `track` and `timestamp`
 - Click `Add to database`
-- You can use this method later on if you don't want to start the exporting process all over again and keep your lastfm_clean.json file up to date. 
+- You can use this method later on if you don't want to start the exporting process all over again and keep your database file up to date. 
 - You can also use the `Sync from foobar` button to update your local database if Foobar2000 is ahead of it. You can press `Update` 
 - Press `Convert` after you've manually added your scrobbles.
 ---
