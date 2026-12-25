@@ -107,6 +107,25 @@ def record_operation(label, files=(), backups=()):
     return entry
 
 
+def discard_operation(entry):
+    """Drop an undo entry when the operation made no changes."""
+    if entry is None:
+        return
+    if entry in _entries:
+        _entries.remove(entry)
+    entry_file = entry.get("entry_file")
+    if entry_file:
+        Path(entry_file).unlink(missing_ok=True)
+    allowed = _backups_directory().resolve()
+    for item in entry["files"]:
+        backup = item.get("backup")
+        if not backup:
+            continue
+        backup_path = Path(backup).resolve()
+        if allowed in backup_path.parents:
+            backup_path.unlink(missing_ok=True)
+
+
 def _restore_file(item):
     target = Path(item["path"])
     if item["existed"]:

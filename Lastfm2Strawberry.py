@@ -9,14 +9,15 @@ from tkinter import messagebox
 
 from logic.change_log import userdata_directory
 from logic.gui_common import (
-    CUSTOM_HELP_TEXT,
     add_pasted_scrobbles_ui,
-    application_resource_path,
+    backfill_albums_ui,
     browse_for_file,
     get_latest_json_entry,
     get_latest_scrobble_db_entry,
     handle_ctrl_keys,
+    normalize_pasted_text_ui,
     run_background_task,
+    set_window_icon,
     show_context_menu,
 )
 from logic.scrobble_db import (
@@ -149,7 +150,6 @@ def import_json():
     )
 
 
-
 def sync_player():
     scrobble_db_value = scrobble_db_path.get().strip()
     strawberry_db_value = db_path.get().strip()
@@ -181,9 +181,11 @@ def sync_player():
     )
 
 
-
 def add_pasted_scrobbles():
-    add_pasted_scrobbles_ui(custom_input_box, custom_status, scrobble_db_path)
+    add_pasted_scrobbles_ui(
+        root, custom_input_box, output_box, action_buttons,
+        scrobble_db_path,
+    )
 
 
 def open_scrobble_viewer():
@@ -195,7 +197,6 @@ def open_scrobble_viewer():
         )
         return
     ScrobbleViewer(path, master=root)
-
 
 
 def get_latest_db_entry(db_path):
@@ -260,7 +261,7 @@ def refresh_latest_info():
             f"{latest_json_text}\n"
             f"{latest_scrobble_db_text}\n"
             f"{latest_db_text}\n\n"
-            f"{CUSTOM_HELP_TEXT}"
+            "Paste your recent scrobbles from last.fm as text here:"
         )
     )
 
@@ -290,7 +291,9 @@ def toggle_custom_panel():
         custom_panel.pack_forget()
     else:
         refresh_latest_info()
-        custom_panel.pack(fill="both", expand=True, pady=(8, 0), before=output_frame)
+        custom_panel.pack(
+            fill="both", expand=True, pady=(8, 0), before=output_frame
+        )
 
 
 root = tk.Tk()
@@ -299,12 +302,7 @@ begin_session()
 root.title(
     f"Last.fm → Strawberry v{APP_VERSION}"
 )
-try:
-    root.iconbitmap(
-        application_resource_path("Lastfm2Foobar.ico")
-    )
-except Exception:  # noqa: BLE001, S110 - icon is optional; keep running without it
-    pass
+set_window_icon(root, png_name="Lastfm2Strawberry.png", ico_name="Lastfm2Foobar.ico")
 
 root.geometry("1050x850")
 root.minsize(1050, 550)
@@ -407,7 +405,7 @@ import_button = tk.Button(
     text="Import JSON > Local DB",
     command=import_json,
     height=1,
-    width=24
+    padx=8
 )
 import_button.pack(side="left", padx=3)
 
@@ -416,7 +414,7 @@ add_button = tk.Button(
     text="Add to local DB",
     command=toggle_custom_panel,
     height=1,
-    width=24
+    padx=8
 )
 add_button.pack(side="left", padx=3)
 
@@ -425,7 +423,7 @@ viewer_button = tk.Button(
     text="Local DB viewer",
     command=open_scrobble_viewer,
     height=1,
-    width=24
+    padx=8
 )
 viewer_button.pack(side="left", padx=3)
 
@@ -434,7 +432,7 @@ convert_button = tk.Button(
     text="Convert Local DB > Strawberry",
     command=convert,
     height=1,
-    width=24
+    padx=8
 )
 convert_button.pack(side="left", padx=3)
 
@@ -443,7 +441,7 @@ ok_button = tk.Button(
     text="OK",
     command=root.destroy,
     height=1,
-    width=8,
+    padx=8,
     state=tk.DISABLED
 )
 ok_button.pack(side="left", padx=5)
@@ -451,13 +449,16 @@ ok_button.pack(side="left", padx=5)
 output_frame = tk.Frame(main_frame)
 output_frame.pack(fill="both", expand=True)
 
+output_text_frame = tk.Frame(output_frame)
+output_text_frame.pack(fill="both", expand=True)
+
 output_scrollbar = tk.Scrollbar(
-    output_frame,
+    output_text_frame,
     orient="vertical"
 )
 
 output_box = tk.Text(
-    output_frame,
+    output_text_frame,
     width=100,
     height=18,
     undo=True,
@@ -481,8 +482,7 @@ custom_panel = tk.Frame(main_frame)
 custom_instructions = tk.Label(
     custom_panel,
     justify="left",
-    anchor="w",
-    text=CUSTOM_HELP_TEXT
+    anchor="w"
 )
 custom_instructions.pack(fill="x", pady=(0, 8))
 custom_panel.bind(
@@ -512,63 +512,96 @@ custom_input_box.pack(side="left", fill="both", expand=True)
 custom_buttons_frame = tk.Frame(custom_panel)
 custom_buttons_frame.pack(pady=(10, 5))
 
+normalize_button = tk.Button(
+    custom_buttons_frame,
+    text="Normalize text",
+    command=lambda: normalize_pasted_text_ui(
+        custom_input_box, output_box, scrobble_db_path,
+        strawberry_variable=db_path
+    ),
+    height=1,
+    padx=8
+)
+
 custom_action_button = tk.Button(
     custom_buttons_frame,
     text="Add Manually",
     command=add_pasted_scrobbles,
     height=1,
-    width=24
+    padx=8
 )
-custom_action_button.pack(side="left", padx=3)
 
 sync_button = tk.Button(
     custom_buttons_frame,
     text="Sync from Strawberry",
     command=sync_player,
     height=1,
-    width=24
+    padx=8
 )
-sync_button.pack(side="left", padx=3)
+
+backfill_button = tk.Button(
+    custom_buttons_frame,
+    text="Normalize albums in local BD",
+    command=lambda: backfill_albums_ui(
+        root, output_box, action_buttons, scrobble_db_path,
+        strawberry_variable=db_path
+    ),
+    height=1,
+    padx=8
+)
+
+right_actions_frame = tk.Frame(custom_buttons_frame)
+right_actions_frame.grid(row=1, column=0, columnspan=4, pady=2)
 
 revert_button = tk.Button(
-    custom_buttons_frame,
+    right_actions_frame,
     text="Revert",
     command=revert_recent_changes,
     height=1,
-    width=24
+    padx=8
 )
-revert_button.pack(side="left", padx=3)
 
 custom_update_button = tk.Button(
-    custom_buttons_frame,
+    right_actions_frame,
     text="Refresh",
     command=refresh_latest_info,
     height=1,
-    width=24
+    padx=8
 )
-custom_update_button.pack(side="left", padx=3)
+
+collapse_button = tk.Button(
+    right_actions_frame,
+    text="↑",
+    command=toggle_custom_panel,
+    height=1,
+    padx=8
+)
+
+# two centered rows: the manual-scrobble actions on top, session/panel
+# controls underneath as one centered block
+for column, button in enumerate((
+    normalize_button, custom_action_button,
+    sync_button, backfill_button,
+)):
+    button.grid(row=0, column=column, padx=4, pady=2)
+
+for column, button in enumerate(
+    (revert_button, custom_update_button, collapse_button)
+):
+    button.grid(row=0, column=column, padx=4, pady=2)
+
+custom_buttons_frame.columnconfigure(0, weight=1)
 
 action_buttons = (
     convert_button,
     import_button,
     add_button,
     sync_button,
+    normalize_button,
+    custom_action_button,
+    backfill_button,
     revert_button,
     ok_button
-)
-
-custom_status = tk.Label(
-    custom_panel,
-    justify="left",
-    anchor="w"
-)
-custom_status.pack(fill="x")
-custom_panel.bind(
-    "<Configure>",
-    lambda event: custom_status.config(
-        wraplength=max(event.width - 20, 200)
-    ),
-    add="+"
 )
 
 root.mainloop()

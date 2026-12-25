@@ -192,6 +192,9 @@ def _parse_scrobble_time(value, now_local):
     return None
 
 
+NUMBERED_PREFIX_RE = re.compile(r"^\s*\d+\s*[).]\s*")
+
+
 def _parse_lastfm_markdown_row(line, now_local):
     cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
     timestamps = [
@@ -265,7 +268,8 @@ def parse_custom_scrobbles(text, now=None):
             ts = ts - timedelta(minutes=count)
         return ts
 
-    def make_track(fields, timestamp, prefer_last_fields=False):
+    def make_track(fields, timestamp, prefer_last_fields=False,
+                   fields_are_numbered=False):
         values = [
             field.strip()
             for field in fields
@@ -275,12 +279,21 @@ def parse_custom_scrobbles(text, now=None):
                 "play track"
             }
         ]
+        if values:
+            values[0] = NUMBERED_PREFIX_RE.sub("", values[0])
         album = ""
         if prefer_last_fields:
             if len(values) >= 3:
                 album, title, artist = values[-3:]
             elif len(values) == 2:
                 title, artist = values
+            else:
+                title = artist = ""
+        elif fields_are_numbered:
+            if len(values) >= 3:
+                artist, title, album = values[:3]
+            elif len(values) == 2:
+                artist, title = values
             else:
                 title = artist = ""
         elif len(values) >= 2:
@@ -376,7 +389,8 @@ def parse_custom_scrobbles(text, now=None):
                 time_index, timestamp = timestamp_fields[-1]
                 make_track(
                     row_fields[:time_index] + row_fields[time_index + 1:],
-                    timestamp
+                    timestamp,
+                    fields_are_numbered=bool(NUMBERED_PREFIX_RE.match(line))
                 )
                 continue
 
@@ -404,6 +418,50 @@ def parse_custom_scrobbles(text, now=None):
             "a supported timestamp."
         )
     return parsed_tracks
+
+
+def normalize_pasted_text(text, now=None, album_lookup=None):
+    """Parse pasted Last.fm text and re-render it in a readable form.
+
+    Each scrobble becomes ``N) Artist | Title | Album | <local time>`` sorted
+    by time (newest first). Relative timestamps are resolved to absolute local
+    times. The output can be pasted back into the manual input: the leading
+    ``N)`` is ignored by the parser.
+
+    ``album_lookup`` (optional) maps ``(artist_key, title_key)`` to an album
+    name. It only fills in albums missing from the pasted text; an album
+    already present is never replaced.
+    """
+    tracks = parse_custom_scrobbles(text, now=now)
+    rows = []
+    for track in tracks:
+        artist = _text_field(track.get("artist"))
+        album = _text_field(track.get("album"))
+        title = track.get("name", "") or ""
+        uts = int(track["date"]["uts"])
+        if not album and album_lookup:
+            album = album_lookup.get((normalize(artist), normalize(title)))
+        rows.append((uts, title, artist, album))
+    rows.sort(key=lambda row: row[0], reverse=True)
+    lines = []
+    for number, (uts, title, artist, album) in enumerate(rows, start=1):
+        local_time = datetime.fromtimestamp(uts).astimezone().strftime(
+            "%Y-%m-%d %H:%M:%S"
+        )
+        fields = [artist, title]
+        if album:
+            fields.append(album)
+        fields.append(local_time)
+        lines.append(f"{number}) " + " | ".join(fields))
+    return "\n".join(lines)
+
+
+def _text_field(value):
+    if isinstance(value, dict):
+        return value.get("#text", "") or ""
+    if isinstance(value, str):
+        return value
+    return ""
 
 
 def normalize(text):

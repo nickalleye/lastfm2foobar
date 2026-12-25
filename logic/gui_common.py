@@ -9,21 +9,25 @@ from queue import Empty, Queue
 from threading import Thread
 from tkinter import filedialog
 
-from logic.scrobble_db import add_manual_scrobbles, get_latest_scrobble
-
-CUSTOM_HELP_TEXT = (
-    "Paste text copied from Last.fm, including a Markdown table or "
-    "plain-text list, or use either format below:\n"
-    "• One row: track title | artist | optional album | played-at time "
-    "(tab-separated rows work too).\n"
-    "• One block per scrobble: track title, artist, optional album, then "
-    "played-at time on separate lines.\n"
-    "Timestamps can be Last.fm dates, ISO dates, or relative times such "
-    "as “5 minutes ago”. Relative times use your current local time."
+from logic.converter import normalize_pasted_text
+from logic.scrobble_db import (
+    add_manual_scrobbles,
+    backfill_albums,
+    build_album_lookup,
+    get_latest_scrobble,
 )
 
 # json_path -> ((mtime_ns, size), result_text)
 _latest_json_cache = {}
+
+
+def _append_log(output_box, message):
+    """Append a message as a new line in the log text box."""
+    content = output_box.get("1.0", "end-1c")
+    if content and not content.endswith("\n"):
+        output_box.insert(tk.END, "\n")
+    output_box.insert(tk.END, message + "\n")
+    output_box.see(tk.END)
 
 
 def application_directory():
@@ -40,6 +44,23 @@ def application_resource_path(filename):
         os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
     )
     return os.path.join(resource_root, "assets", filename)
+
+
+def set_window_icon(root, png_name=None, ico_name=None):
+    """Set the window icon cross-platform; do nothing on unsupported setups."""
+    try:
+        if png_name:
+            photo_path = application_resource_path(png_name)
+            if os.path.isfile(photo_path):
+                icon = tk.PhotoImage(file=photo_path)
+                root.iconphoto(True, icon)
+                # keep a reference so the image is not garbage-collected
+                root._icon_image = icon
+                return
+        if ico_name and os.name == "nt":
+            root.iconbitmap(application_resource_path(ico_name))
+    except Exception:  # noqa: BLE001, S110 - icon is optional
+        pass
 
 
 def browse_for_file(variable, title, filetypes):
@@ -180,35 +201,110 @@ def get_latest_scrobble_db_entry(db_path):
         return f"Error reading scrobble DB: {e}"
 
 
-def add_pasted_scrobbles_ui(input_box, status_label, db_path_variable):
+def normalize_pasted_text_ui(
+    input_box,
+    output_box,
+    db_path_variable=None,
+    library_variable=None,
+    strawberry_variable=None,
+):
     pasted_text = input_box.get("1.0", "end-1c")
     if not pasted_text.strip():
-        status_label.config(text="Paste scrobbles into the text box first.")
+        _append_log(output_box, "Paste scrobbles into the text box first.")
+        return
+    album_lookup = None
+    db_value = db_path_variable.get().strip() if db_path_variable else ""
+    library_value = (
+        library_variable.get().strip() if library_variable else ""
+    )
+    strawberry_value = (
+        strawberry_variable.get().strip() if strawberry_variable else ""
+    )
+    if db_value or library_value or strawberry_value:
+        album_lookup = build_album_lookup(
+            db_path=db_value or None,
+            library_path=library_value or None,
+            strawberry_db_path=strawberry_value or None,
+        )
+    try:
+        normalized = normalize_pasted_text(
+            pasted_text, album_lookup=album_lookup
+        )
+    except ValueError as error:
+        _append_log(output_box, f"Could not normalize text:\n{error}")
+        return
+    input_box.delete("1.0", tk.END)
+    input_box.insert("1.0", normalized)
+    count = len(normalized.splitlines())
+    _append_log(output_box, f"Normalized {count} scrobble(s).")
+
+
+def backfill_albums_ui(
+    root, output_box, buttons, db_path_variable,
+    library_variable=None, strawberry_variable=None,
+):
+    db_value = db_path_variable.get().strip()
+    if not db_value:
+        _append_log(output_box, "Select a Scrobble database path first.")
+        return
+    library_value = (
+        library_variable.get().strip() if library_variable else ""
+    )
+    strawberry_value = (
+        strawberry_variable.get().strip() if strawberry_variable else ""
+    )
+
+    _append_log(output_box, "Backfilling albums...")
+    run_background_task(
+        root,
+        output_box,
+        buttons,
+        lambda report: backfill_albums(
+            db_value,
+            library_path=library_value or None,
+            strawberry_db_path=strawberry_value or None,
+            progress_callback=report,
+        ),
+        "Album backfill failed",
+        success_message=lambda result: (
+            f"✅ Albums filled in {result.get('filled', 0):,} of "
+            f"{result.get('empty', 0):,} scrobbles without one.\n"
+            + (
+                f"Log: {result['log']}" if result.get("log") else ""
+            )
+        ),
+    )
+
+
+def add_pasted_scrobbles_ui(
+    root, input_box, output_box, buttons, db_path_variable,
+):
+    pasted_text = input_box.get("1.0", "end-1c")
+    if not pasted_text.strip():
+        _append_log(output_box, "Paste scrobbles into the text box first.")
         return
 
     db_value = db_path_variable.get().strip()
     if not db_value:
-        status_label.config(text="Select a Scrobble database path first.")
+        _append_log(output_box, "Select a Scrobble database path first.")
         return
 
-    try:
-        result = add_manual_scrobbles(db_value, pasted_text)
-    except (OSError, ValueError) as error:
-        status_label.config(text=f"Could not add scrobbles:\n{error}")
-        return
-
-    normalized_db_path = os.path.normpath(db_value)
-    log_path = result.get("log")
-    log_line = ""
-    if log_path:
-        log_line = chr(10) + "Log: " + str(log_path)
-    status_label.config(
-        text=(
+    run_background_task(
+        root,
+        output_box,
+        buttons,
+        lambda report: add_manual_scrobbles(
+            db_value, pasted_text, progress_callback=report
+        ),
+        "Could not add scrobbles",
+        success_message=lambda result: (
             f"Added {result['inserted']:,} scrobbles "
             f"({result['skipped']:,} already present).\n"
-            f"Database: {normalized_db_path}"
-            f"{log_line}"
-        )
+            f"Database: {os.path.normpath(db_value)}\n"
+            + (
+                f"Log: {result['log']}" if result.get("log") else ""
+            )
+        ),
     )
 
 

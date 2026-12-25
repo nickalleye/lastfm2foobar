@@ -16,10 +16,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from logic.converter import (
     convert,
     normalize,
+    normalize_pasted_text,
     parse_custom_scrobbles,
 )
 from logic.scrobble_db import (
     add_manual_scrobbles,
+    album_lookup_from_library,
+    album_lookup_from_scrobbles_db,
+    album_lookup_from_strawberry_db,
+    backfill_albums,
+    build_album_lookup,
     connect,
     import_lastfm_json,
     load_stats,
@@ -316,6 +322,33 @@ class CustomScrobbleTests(IsolatedLogsTestCase):
         with self.assertRaisesRegex(ValueError, "No scrobbles found"):
             parse_custom_scrobbles("just some copied text")
 
+    def test_normalize_pasted_text_numbers_sorts_and_resolves_times(self):
+        now = datetime(2026, 12, 12, 15, 0, tzinfo=UTC).astimezone()
+        pasted = (
+            "Track A | Band | Record | 5 minutes ago\n"
+            "Track B | Band | 2026-12-12T14:00:00Z\n"
+        )
+        normalized = normalize_pasted_text(pasted, now=now)
+        lines = normalized.splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(lines[0].startswith("1) Band | Track A | Record | "))
+        self.assertTrue(lines[1].startswith("2) Band | Track B | "))
+        self.assertEqual(
+            lines[0].split(" | ")[-1],
+            datetime(2026, 12, 12, 14, 55).astimezone().strftime(
+                "%Y-%m-%d %H:%M:%S"
+            ),
+        )
+        reparsed = parse_custom_scrobbles(normalized, now=now)
+        self.assertEqual(reparsed[0]["name"], "Track A")
+        self.assertEqual(reparsed[0]["artist"], {"#text": "Band"})
+        self.assertEqual(
+            reparsed[0]["album"], {"#text": "Record"}
+        )
+        self.assertEqual(reparsed[1]["name"], "Track B")
+        self.assertEqual(reparsed[1]["artist"], {"#text": "Band"})
+        self.assertNotIn("album", reparsed[1])
+
 
 class ScrobbleDatabaseTests(IsolatedLogsTestCase):
     def test_import_is_idempotent_and_lastfm_overwrites_manual(self):
@@ -367,6 +400,78 @@ class ScrobbleDatabaseTests(IsolatedLogsTestCase):
             finally:
                 conn.close()
             self.assertEqual(rows, [("lastfm", 2)])
+
+    def test_lastfm_overwrites_offset_manual_within_window(self):
+        with tempfile.TemporaryDirectory() as directory:
+            directory_path = Path(directory)
+            db_path = directory_path / "scrobbles.db"
+            export_path = directory_path / "export.json"
+            export_path.write_text(
+                json.dumps([{
+                    "track": [{
+                        "artist": {"#text": "Band"},
+                        "album": {"#text": "Record"},
+                        "name": "Tune",
+                        "date": {"uts": "1796994900"},
+                    }]
+                }]),
+                encoding="utf-8"
+            )
+
+            manual = add_manual_scrobbles(
+                db_path,
+                "Tune | Band | Record | 2026-12-11T13:20:00Z"
+            )
+            self.assertEqual(manual["inserted"], 1)
+
+            result = import_lastfm_json(export_path, db_path)
+            self.assertEqual(result["inserted"], 0)
+            self.assertEqual(result["overwritten"], 1)
+
+            conn = connect(db_path)
+            try:
+                rows = conn.execute(
+                    "SELECT uts, source FROM scrobbles"
+                ).fetchall()
+            finally:
+                conn.close()
+            self.assertEqual(rows, [(1796994900, "lastfm")])
+
+    def test_manual_outside_window_is_kept(self):
+        with tempfile.TemporaryDirectory() as directory:
+            directory_path = Path(directory)
+            db_path = directory_path / "scrobbles.db"
+            export_path = directory_path / "export.json"
+            export_path.write_text(
+                json.dumps([{
+                    "track": [{
+                        "artist": {"#text": "Band"},
+                        "album": {"#text": "Record"},
+                        "name": "Tune",
+                        "date": {"uts": "1796994900"},
+                    }]
+                }]),
+                encoding="utf-8"
+            )
+
+            manual = add_manual_scrobbles(
+                db_path,
+                "Tune | Band | Record | 2026-12-11T14:15:00Z"
+            )
+            self.assertEqual(manual["inserted"], 1)
+
+            result = import_lastfm_json(export_path, db_path)
+            self.assertEqual(result["inserted"], 1)
+            self.assertEqual(result["overwritten"], 0)
+
+            conn = connect(db_path)
+            try:
+                rows = conn.execute(
+                    "SELECT source, COUNT(*) FROM scrobbles GROUP BY source"
+                ).fetchall()
+            finally:
+                conn.close()
+            self.assertEqual(sorted(rows), [("lastfm", 1), ("manual", 1)])
 
     def test_player_stats_merge_with_scrobble_history(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -642,6 +747,124 @@ class TrackNameNormalizationTests(IsolatedLogsTestCase):
     def test_preserves_names_in_non_latin_scripts(self):
         self.assertEqual(normalize("Αθήνα"), "αθηνα")
         self.assertEqual(normalize("東京事変"), "東京事変")
+
+
+class AlbumLookupTests(IsolatedLogsTestCase):
+    def _make_scrobble_db(self, directory):
+        db_path = Path(directory) / "scrobbles.db"
+        conn = connect(db_path)
+        with conn:
+            conn.execute(
+                "INSERT INTO scrobbles (artist, album, title, artist_key, "
+                "title_key, uts, source, imported_at) VALUES "
+                "('Band', 'Known', 'Tune', 'band', 'tune', 100, 'lastfm', '')"
+            )
+            conn.execute(
+                "INSERT INTO scrobbles (artist, album, title, artist_key, "
+                "title_key, uts, source, imported_at) VALUES "
+                "('Band', '', 'Empty', 'band', 'empty', 200, 'lastfm', '')"
+            )
+        conn.close()
+        return db_path
+
+    def test_album_lookup_from_library(self):
+        with tempfile.TemporaryDirectory() as directory:
+            library = Path(directory) / "library.txt"
+            library.write_text(
+                "M:\\Music\\a.mp3|Band|Record|Tune|2020\n"
+                "M:\\Music\\b.mp3|Band||Empty\n",
+                encoding="utf-8",
+            )
+            lookup = album_lookup_from_library(library)
+            self.assertEqual(lookup, {("band", "tune"): "Record"})
+
+    def test_album_lookup_from_strawberry_db(self):
+        with tempfile.TemporaryDirectory() as directory:
+            strawberry = Path(directory) / "strawberry.db"
+            import sqlite3
+
+            conn = sqlite3.connect(strawberry)
+            with conn:
+                conn.execute(
+                    "CREATE TABLE songs (artist TEXT, album TEXT, title TEXT)"
+                )
+                conn.execute(
+                    "INSERT INTO songs VALUES ('Band', 'Record', 'Tune')"
+                )
+                conn.execute(
+                    "INSERT INTO songs VALUES ('Band', '', 'Empty')"
+                )
+            conn.close()
+            lookup = album_lookup_from_strawberry_db(strawberry)
+            self.assertEqual(lookup, {("band", "tune"): "Record"})
+
+    def test_album_lookup_from_scrobbles_db(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db_path = self._make_scrobble_db(directory)
+            lookup = album_lookup_from_scrobbles_db(db_path)
+            self.assertEqual(lookup, {("band", "tune"): "Known"})
+
+    def test_build_album_lookup_cascades_and_first_wins(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db_path = self._make_scrobble_db(directory)
+            library = Path(directory) / "library.txt"
+            library.write_text(
+                "M:\\Music\\a.mp3|Band|LibraryAlbum|Tune\n"
+                "M:\\Music\\b.mp3|Band|EmptyAlbum|Empty\n",
+                encoding="utf-8",
+            )
+            lookup = build_album_lookup(
+                db_path=db_path, library_path=library
+            )
+            self.assertEqual(lookup[("band", "tune")], "LibraryAlbum")
+            self.assertEqual(lookup[("band", "empty")], "EmptyAlbum")
+
+    def test_build_album_lookup_skips_missing_sources(self):
+        lookup = build_album_lookup(
+            db_path="/nonexistent/scrobbles.db",
+            library_path="/nonexistent/library.txt",
+            strawberry_db_path="/nonexistent/strawberry.db",
+        )
+        self.assertEqual(lookup, {})
+
+    def test_normalize_pasted_text_fills_album_without_overwriting(self):
+        now = datetime(2026, 12, 12, 15, 0, tzinfo=UTC).astimezone()
+        pasted = (
+            "Track A | Band | 5 minutes ago\n"
+            "Track B | Band | OwnAlbum | 4 minutes ago\n"
+        )
+        lookup = {
+            ("band", "tracka"): "LookupAlbum",
+            ("band", "trackb"): "OtherAlbum",
+        }
+        normalized = normalize_pasted_text(
+            pasted, now=now, album_lookup=lookup
+        )
+        lines = normalized.splitlines()
+        self.assertTrue(lines[0].startswith("1) Band | Track B | OwnAlbum | "))
+        self.assertTrue(
+            lines[1].startswith("2) Band | Track A | LookupAlbum | ")
+        )
+
+    def test_backfill_albums_fills_empty_and_keeps_existing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db_path = self._make_scrobble_db(directory)
+            library = Path(directory) / "library.txt"
+            library.write_text(
+                "M:\\Music\\b.mp3|Band|Filled|Empty\n",
+                encoding="utf-8",
+            )
+            result = backfill_albums(db_path, library_path=library)
+            self.assertEqual(result["filled"], 1)
+            self.assertEqual(result["empty"], 1)
+            conn = connect(db_path)
+            rows = conn.execute(
+                "SELECT title, album FROM scrobbles ORDER BY title"
+            ).fetchall()
+            conn.close()
+            self.assertEqual(
+                rows, [("Empty", "Filled"), ("Tune", "Known")]
+            )
 
 
 if __name__ == "__main__":
