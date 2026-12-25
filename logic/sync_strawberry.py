@@ -17,7 +17,7 @@ from logic.change_log import (
 )
 from logic.converter import make_track_key
 from logic.scrobble_db import load_stats
-from logic.session_history import record_operation
+from logic.session_history import discard_operation, record_operation
 
 
 def sync_strawberry(
@@ -37,6 +37,7 @@ def sync_strawberry(
     log("Loaded scrobble stats:", len(stats))
     db_path_obj = Path(strawberry_db_path)
     backup_path = None
+    operation = None
     if not dry_run:
         # Create a timestamped backup of the database before modifying it
         if backup_dir is None:
@@ -47,6 +48,10 @@ def sync_strawberry(
         backup_path = backup_dir / f"{db_path_obj.stem}_{timestamp}{db_path_obj.suffix}"
         shutil.copy2(db_path_obj, backup_path)
         log(f"Backup created: {backup_path}")
+        operation = record_operation(
+            "Strawberry sync",
+            backups=((db_path_obj, backup_path),),
+        )
 
     conn = sqlite3.connect(db_path_obj)
     cur = conn.cursor()
@@ -58,6 +63,7 @@ def sync_strawberry(
     updated = 0
     unmatched = 0
     changes = []
+    updates = []
 
     for rowid, artist, album, title, playcount, lastplayed in rows:
         key = make_track_key(artist or "", title or "")
@@ -78,21 +84,21 @@ def sync_strawberry(
                 f"{format_unix_time(new_last)}"
             )
             if not dry_run:
-                cur.execute(
-                    "UPDATE songs SET playcount = ?, lastplayed = ? WHERE ROWID = ?",
-                    (new_count, new_last, rowid),
-                )
+                updates.append((new_count, new_last, rowid))
             updated += 1
+
+    if not dry_run and updates:
+        cur.executemany(
+            "UPDATE songs SET playcount = ?, lastplayed = ? WHERE ROWID = ?",
+            updates,
+        )
 
     if not dry_run:
         conn.commit()
     conn.close()
 
-    if not dry_run and backup_path is not None:
-        record_operation(
-            "Strawberry sync",
-            backups=((db_path_obj, backup_path),),
-        )
+    if not dry_run and updated == 0:
+        discard_operation(operation)
 
     details_section = [
         "Files:",

@@ -22,10 +22,16 @@ def application_directory():
     return Path(__file__).resolve().parent.parent
 
 
+_userdata_ready = False
+
+
 def userdata_directory():
+    global _userdata_ready
     directory = application_directory() / "userdata"
-    directory.mkdir(parents=True, exist_ok=True)
-    _write_userdata_readme(directory)
+    if not _userdata_ready:
+        directory.mkdir(parents=True, exist_ok=True)
+        _write_userdata_readme(directory)
+        _userdata_ready = True
     return directory
 
 

@@ -7,34 +7,33 @@ import tkinter as tk
 from datetime import datetime
 from queue import Empty, Queue
 from threading import Thread
-from tkinter import filedialog
+from tkinter import filedialog, messagebox
 
+from logic.change_log import (
+    application_directory,  # noqa: F401 - re-exported for callers
+    format_unix_time,
+)
 from logic.converter import normalize_pasted_text
 from logic.scrobble_db import (
     add_manual_scrobbles,
     backfill_albums,
     build_album_lookup,
     get_latest_scrobble,
+    import_lastfm_json,
 )
 
 # json_path -> ((mtime_ns, size), result_text)
 _latest_json_cache = {}
+# db_path -> ((mtime_ns, size), result_text)
+_latest_db_cache = {}
 
 
 def _append_log(output_box, message):
     """Append a message as a new line in the log text box."""
-    content = output_box.get("1.0", "end-1c")
-    if content and not content.endswith("\n"):
+    if output_box.get("end-2c", "end-1c") != "\n":
         output_box.insert(tk.END, "\n")
     output_box.insert(tk.END, message + "\n")
     output_box.see(tk.END)
-
-
-def application_directory():
-    if getattr(sys, "frozen", False):
-        return os.path.dirname(os.path.abspath(sys.executable))
-    # logic/ sits next to the GUI scripts in the project root
-    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def application_resource_path(filename):
@@ -74,13 +73,14 @@ def browse_for_file(variable, title, filetypes):
 
 def handle_ctrl_keys(event):
     if event.state & 0x4:
-        if event.keycode == 67:      # physical C
+        keysym = event.keysym.lower()
+        if keysym == "c":
             event.widget.event_generate("<<Copy>>")
             return "break"
-        elif event.keycode == 86:    # physical V
+        elif keysym == "v":
             event.widget.event_generate("<<Paste>>")
             return "break"
-        elif event.keycode == 90:    # physical Z
+        elif keysym == "z":
             event.widget.event_generate("<<Undo>>")
             return "break"
 
@@ -110,7 +110,7 @@ def show_context_menu(event):
 
 
 def format_local_time(unix_ts):
-    return datetime.fromtimestamp(int(unix_ts)).strftime("%Y-%m-%d %H:%M:%S")
+    return format_unix_time(int(unix_ts))
 
 
 def get_latest_json_entry(json_path):
@@ -187,15 +187,26 @@ def get_latest_scrobble_db_entry(db_path):
         return "No Scrobble database selected."
 
     try:
+        stat = os.stat(db_path)
+        cache_key = (stat.st_mtime_ns, stat.st_size)
+        cached = _latest_db_cache.get(db_path)
+        if cached is not None and cached[0] == cache_key:
+            return cached[1]
+
         latest = get_latest_scrobble(db_path)
         if latest is None:
-            return "No scrobbles found in scrobble DB."
+            result = "No scrobbles found in scrobble DB."
+        else:
+            friendly_time = format_local_time(latest["uts"])
+            track_info = " - ".join(
+                v for v in (latest["artist"], latest["title"]) if v
+            )
+            result = (
+                f"Latest entry (local DB): {track_info} | {friendly_time}"
+            )
 
-        friendly_time = format_local_time(latest["uts"])
-        track_info = " - ".join(
-            v for v in (latest["artist"], latest["title"]) if v
-        )
-        return f"Latest entry (local DB): {track_info} | {friendly_time}"
+        _latest_db_cache[db_path] = (cache_key, result)
+        return result
 
     except Exception as e:  # noqa: BLE001 - return the read error to the UI
         return f"Error reading scrobble DB: {e}"
@@ -379,3 +390,203 @@ def run_background_task(
         root.after(100, update_output)
 
     root.after(100, update_output)
+
+
+def _confirm_older_conversion(
+    root, source_uts, target_uts, target_name, target_label
+):
+    """Ask before converting when the player is newer than the local DB.
+
+    Returns ``True`` when the user proceeds (or there is nothing to warn
+    about), ``False`` when the decision is cancelled.
+    """
+    if not (
+        source_uts is not None
+        and target_uts is not None
+        and target_uts > source_uts
+    ):
+        return True
+    source_time = datetime.fromtimestamp(source_uts).strftime(
+        "%Y-%m-%d %H:%M:%S"
+    )
+    target_time = datetime.fromtimestamp(target_uts).strftime(
+        "%Y-%m-%d %H:%M:%S"
+    )
+    return messagebox.askyesno(
+        "Confirm conversion",
+        f"The {target_name} has a newer play than the local DB.\n\n"
+        f"Local DB latest: {source_time}\n"
+        f"{target_label} latest: {target_time}\n\n"
+        "Converting may overwrite newer player data with older data.\n"
+        "Continue anyway?",
+        default=messagebox.NO,
+        parent=root,
+    )
+
+
+def _validate_selected_files(output_box, selected_files):
+    """Return ``True`` if every selected file path is set and exists.
+
+    ``selected_files`` maps a display name to a file path. Missing or
+    nonexistent paths are reported into ``output_box``.
+    """
+    missing = [name for name, path in selected_files.items() if not path]
+    invalid = [
+        name for name, path in selected_files.items()
+        if path and not os.path.isfile(path)
+    ]
+    if not missing and not invalid:
+        return True
+    issues = []
+    if missing:
+        issues.append("Select a file for: " + ", ".join(missing))
+    if invalid:
+        issues.append("File not found for: " + ", ".join(invalid))
+    output_box.insert(tk.END, "\n".join(issues))
+    return False
+
+
+def run_convert_flow(
+    root,
+    output_box,
+    buttons,
+    custom_panel,
+    target_label,
+    target_name,
+    target_timestamp,
+    task,
+    success_text,
+    error_title,
+    selected_files,
+    target_key,
+):
+    """Shared implementation of the two *Convert* button handlers.
+
+    Validates the selected files, warns when the player is newer than the
+    local database, then runs ``task(report)`` in a worker thread.
+    ``selected_files`` maps display names to paths and ``target_key`` is
+    the display name of the player file.
+    """
+    output_box.delete("1.0", tk.END)
+    if custom_panel.winfo_ismapped():
+        custom_panel.pack_forget()
+    if not _validate_selected_files(output_box, selected_files):
+        return
+
+    try:
+        source_latest = get_latest_scrobble(selected_files["Scrobble database"])
+        source_uts = source_latest["uts"] if source_latest else None
+        target_uts = target_timestamp(selected_files[target_key])
+    except Exception:  # noqa: BLE001 - UI boundary: show no timestamps instead of crashing
+        source_uts = None
+        target_uts = None
+
+    if not _confirm_older_conversion(
+        root, source_uts, target_uts, target_name, target_label
+    ):
+        output_box.delete("1.0", tk.END)
+        output_box.insert(
+            tk.END,
+            f"Conversion cancelled: the local DB is older than the "
+            f"{target_name}.",
+        )
+        return
+
+    output_box.insert(tk.END, "Starting conversion...\n\n")
+    run_background_task(
+        root,
+        output_box,
+        buttons,
+        task,
+        error_title,
+        success_message=lambda result: success_text,
+    )
+
+
+def run_import_json_flow(
+    root,
+    output_box,
+    buttons,
+    source_variable,
+    target_variable,
+):
+    """Shared implementation of the JSON import button handler."""
+    source_path = source_variable.get().strip()
+    db_value = target_variable.get().strip()
+    if not source_path or not os.path.isfile(source_path):
+        output_box.delete("1.0", tk.END)
+        output_box.insert(tk.END, "Select a valid Last.fm JSON file first.")
+        return
+    if not db_value:
+        output_box.delete("1.0", tk.END)
+        output_box.insert(tk.END, "Select a Scrobble database path first.")
+        return
+
+    output_box.delete("1.0", tk.END)
+    output_box.insert(tk.END, "Starting JSON import...\n\n")
+    run_background_task(
+        root,
+        output_box,
+        buttons,
+        lambda report: import_lastfm_json(
+            source_path, db_value, progress_callback=report
+        ),
+        "JSON import failed",
+        success_message=lambda result: (
+            f"✅ Import finished.\n"
+            f"New: {result.get('inserted', 0):,}, "
+            f"updated: {result.get('overwritten', 0):,}, "
+            f"unchanged: {result.get('skipped', 0):,}.\n"
+            f"Database: {os.path.normpath(db_value)}\n"
+        ),
+    )
+
+
+def run_player_sync_flow(
+    root,
+    output_box,
+    buttons,
+    scrobble_db_variable,
+    player_sources,
+    progress_label,
+    merge_function,
+    merge_args,
+):
+    """Shared implementation of the player sync button handler.
+
+    ``player_sources`` is a list of ``(variable, missing_message)`` pairs
+    that must all be set to existing files. ``merge_args()`` returns the
+    positional arguments (after the scrobble database path) for
+    ``merge_function(*args, progress_callback=...)``. ``progress_label``
+    is used in the log line.
+    """
+    scrobble_db_value = scrobble_db_variable.get().strip()
+    if not scrobble_db_value:
+        output_box.delete("1.0", tk.END)
+        output_box.insert(tk.END, "Select a Scrobble database path first.")
+        return
+    for variable, missing_message in player_sources:
+        value = variable.get().strip()
+        if not value or not os.path.isfile(value):
+            output_box.delete("1.0", tk.END)
+            output_box.insert(tk.END, missing_message)
+            return
+
+    merge_arguments = merge_args()
+    output_box.delete("1.0", tk.END)
+    output_box.insert(tk.END, f"Reading {progress_label} statistics...\n\n")
+    run_background_task(
+        root,
+        output_box,
+        buttons,
+        lambda report: merge_function(
+            scrobble_db_value,
+            *merge_arguments,
+            progress_callback=report,
+        ),
+        "Player sync failed",
+        success_message=lambda result: (
+            f"✅ Player statistics updated "
+            f"({result.get('updated', 0):,} tracks).\n"
+        ),
+    )

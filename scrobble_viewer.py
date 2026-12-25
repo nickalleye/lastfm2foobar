@@ -182,6 +182,9 @@ class ScrobbleViewer(tk.Toplevel):
         self.stats_text = tk.Text(self.stats_tab, wrap="word", undo=True)
         self.stats_text.pack(fill="both", expand=True)
 
+        self._context_menu = tk.Menu(self, tearoff=0)
+        self.notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed)
+
         self.status = tk.Label(self, anchor="w", padx=8)
         self.status.pack(fill="x", side="bottom")
 
@@ -213,7 +216,8 @@ class ScrobbleViewer(tk.Toplevel):
             return
         tree.selection_set(row)
         tree.focus(row)
-        menu = tk.Menu(self, tearoff=0)
+        menu = self._context_menu
+        menu.delete(0, tk.END)
         menu.add_command(
             label="Copy row",
             command=lambda: self._copy_tree_row(tree, row)
@@ -281,15 +285,19 @@ class ScrobbleViewer(tk.Toplevel):
         self.refresh()
 
     def _date_bounds(self):
+        """Return ``(start, end, error)`` for the date filter.
+
+        On a parse error ``error`` is a message and ``start``/``end`` are
+        ``None``; callers should show ``error`` and skip the refresh.
+        """
         try:
             start = parse_local_to_unix(self.from_var.get())
             end = parse_local_to_unix(self.to_var.get())
         except ValueError as e:
-            messagebox.showerror("Date error", str(e))
-            raise
+            return None, None, str(e)
         if end is not None and ":" not in self.to_var.get():
             end += 86399  # through the end of the day
-        return start, end
+        return start, end, None
 
     def _where_clause(self, start, end, alias=""):
         p = (alias + ".") if alias else ""
@@ -322,14 +330,22 @@ class ScrobbleViewer(tk.Toplevel):
     def refresh(self):
         if self.conn is None:
             return
-        try:
-            start, end = self._date_bounds()
-        except ValueError:
+        start, end, error = self._date_bounds()
+        if error is not None:
+            self.status.config(text=f"Date error: {error}")
             return
-        self.refresh_raw(start, end)
-        self.refresh_agg(start, end)
-        self.refresh_players()
-        self.refresh_stats()
+        tab_index = self.notebook.index(self.notebook.select())
+        if tab_index == 0:
+            self.refresh_raw(start, end)
+        elif tab_index == 1:
+            self.refresh_agg(start, end)
+        elif tab_index == 2:
+            self.refresh_players()
+        else:
+            self.refresh_stats()
+
+    def _on_tab_changed(self, _event=None):
+        self.refresh()
 
     def _sort_raw(self, col):
         key = col if col != "id" else "time"
@@ -345,9 +361,9 @@ class ScrobbleViewer(tk.Toplevel):
             text=("Showing mismatches only" if self.mismatch_var.get()
                   else "Show mismatches only")
         )
-        try:
-            start, end = self._date_bounds()
-        except ValueError:
+        start, end, error = self._date_bounds()
+        if error is not None:
+            self.status.config(text=f"Date error: {error}")
             return
         self.refresh_agg(start, end)
 
@@ -356,9 +372,9 @@ class ScrobbleViewer(tk.Toplevel):
             self.agg_sort = (col, not self.agg_sort[1])
         else:
             self.agg_sort = (col, True)
-        try:
-            start, end = self._date_bounds()
-        except ValueError:
+        start, end, error = self._date_bounds()
+        if error is not None:
+            self.status.config(text=f"Date error: {error}")
             return
         self.refresh_agg(start, end)
 
@@ -547,7 +563,8 @@ class ScrobbleViewer(tk.Toplevel):
             lines.append(f"Error: {e}")
         try:
             rows = conn.execute(
-                "SELECT COUNT(DISTINCT artist_key || '|' || title_key) FROM scrobbles"
+                "SELECT COUNT(*) FROM ("
+                "SELECT 1 FROM scrobbles GROUP BY artist_key, title_key)"
             ).fetchone()[0]
             lines.append("")
             lines.append(f"Unique tracks: {rows:,}")
