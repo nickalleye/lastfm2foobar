@@ -104,10 +104,13 @@ TO MANUALLY ADD RECENT SCROBBLES TO YOUR LOCAL DATABASE (PASTED FROM LAST.FM):
 
 - Click the "Add to local DB" button to open the manual panel.
 - Copy the desired tracks from https://www.last.fm/user/YOURUSERNAME/library and paste them into the window as text. The most important values are artist, track, and timestamp.
+- Press "Normalize text" to see the files you're adding.
 - Click "Add Manually".
 - You can use this method later on if you don't want to start the exporting process all over again and keep your database file up to date.
 - Press "Convert Local DB > Foobar" after you've manually added your scrobbles.
 - You can also use the "Sync from Foobar" button to update your local database if Foobar2000 is ahead of it. Press "Refresh" to see the results.
+- "Normalize albums" button is also available in case you want to fill the Album gaps in your local DB
+- Actions from these blocks can be reverted with the "Revert" button
 
 ================================================================================
 STEP 6. IMPORT INTO FOOBAR2000
