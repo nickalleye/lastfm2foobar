@@ -329,8 +329,8 @@ instructions = tk.Label(
     anchor="w",
     text=(
         "Import a raw Last.fm JSON export into the scrobble database, then "
-        "click Convert to update Strawberry. Use Sync from Strawberry to pull "
-        "newer live play counts from the player database."
+        "click Convert Local DB > Strawberry to update Strawberry. Use Sync "
+        "from Strawberry to pull newer live play counts from the player database."
     )
 )
 

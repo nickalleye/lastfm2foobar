@@ -48,10 +48,12 @@ Expected: the GUI opens. Workflow fully functional.
 
 Both tools store scrobbles in a local SQLite database (`scrobbles.db`, in the `userdata/` folder by default):
 
-1. **Import JSON to DB** - import the raw Last.fm JSON export (each scrobble gets an id, timestamps stay in UTC; re-importing is idempotent and overwrites matching manual entries).
-2. **Add recent scrobbles** (optional) - paste tracks from Last.fm into the same database.
-3. **Sync from foobar** / **Sync from Strawberry** (optional) - pull only the newest `playcount` and `lastplayed` values from the player.
-4. **Convert** - read from `scrobbles.db` and update the player (foobar2000 XML or Strawberry's SQLite database directly).
+1. **Import JSON > Local DB** - import the raw Last.fm JSON export (each scrobble gets an id, timestamps stay in UTC; re-importing is idempotent and overwrites matching manual entries).
+2. **Add to local DB** / **Add Manually** (optional) - paste tracks from Last.fm into the same database.
+3. **Sync from Foobar** / **Sync from Strawberry** (optional) - pull only the newest `playcount` and `lastplayed` values from the player.
+4. **Convert Local DB > Foobar** / **Convert Local DB > Strawberry** - read from `scrobbles.db` and update the player (foobar2000 XML or Strawberry's SQLite database directly).
+
+Other UI conveniences: `Ctrl+Z` undoes typing/pasting in the text boxes, right-clicking opens a context menu (a left-click outside closes it), starting a conversion collapses the manual panel so the log is visible, and `Revert` undoes changes made during the current session.
 
 Verify the database:
 

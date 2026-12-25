@@ -33,6 +33,8 @@ from logic.session_history import begin_session, undo_all
 
 def convert():
     output_box.delete("1.0", tk.END)
+    if custom_panel.winfo_ismapped():
+        custom_panel.pack_forget()
     selected_files = {
         "Scrobble database": db_path.get().strip(),
         "Library export": library_path.get().strip(),
@@ -338,8 +340,8 @@ instructions = tk.Label(
     anchor="w",
     text=(
         "Import a raw Last.fm JSON export into the scrobble database, then "
-        "click Convert to update Playback Statistics. Use Sync from foobar "
-        "to pull newer live play counts from foobar2000."
+        "click Convert Local DB > Foobar to update Playback Statistics. "
+        "Use Sync from Foobar to pull newer live play counts from foobar2000."
     )
 )
 
@@ -413,28 +415,28 @@ buttons_frame.pack(pady=15)
 
 import_button = tk.Button(
     buttons_frame,
-    text="Import JSON\nto local DB",
+    text="Import JSON > Local DB",
     command=import_json,
-    height=2,
-    width=22
+    height=1,
+    width=24
 )
 import_button.pack(side="left", padx=3)
 
 add_button = tk.Button(
     buttons_frame,
-    text="Manually add\nscrobbles to local DB",
+    text="Add to local DB",
     command=toggle_custom_panel,
-    height=2,
-    width=22
+    height=1,
+    width=24
 )
 add_button.pack(side="left", padx=3)
 
 convert_button = tk.Button(
     buttons_frame,
-    text="Convert from local DB\nto foobar XML",
+    text="Convert Local DB > Foobar",
     command=convert,
-    height=2,
-    width=22
+    height=1,
+    width=24
 )
 convert_button.pack(side="left", padx=3)
 
@@ -442,8 +444,8 @@ ok_button = tk.Button(
     buttons_frame,
     text="OK",
     command=root.destroy,
-    height=2,
-    width=10,
+    height=1,
+    width=8,
     state=tk.DISABLED
 )
 ok_button.pack(side="left", padx=5)
@@ -514,39 +516,39 @@ custom_buttons_frame.pack(pady=(10, 5))
 
 custom_action_button = tk.Button(
     custom_buttons_frame,
-    text="Add to local DB",
+    text="Add Manually",
     command=add_pasted_scrobbles,
-    height=2,
-    width=22
+    height=1,
+    width=24
 )
 custom_action_button.pack(side="left", padx=3)
 
 sync_button = tk.Button(
     custom_buttons_frame,
-    text="Sync from foobar\nto local DB",
+    text="Sync from Foobar",
     command=sync_player,
-    height=2,
-    width=22
+    height=1,
+    width=24
 )
 sync_button.pack(side="left", padx=3)
+
+revert_button = tk.Button(
+    custom_buttons_frame,
+    text="Revert",
+    command=revert_recent_changes,
+    height=1,
+    width=24
+)
+revert_button.pack(side="left", padx=3)
 
 custom_update_button = tk.Button(
     custom_buttons_frame,
     text="Refresh",
     command=refresh_latest_info,
-    height=2,
-    width=22
+    height=1,
+    width=24
 )
 custom_update_button.pack(side="left", padx=3)
-
-revert_button = tk.Button(
-    custom_buttons_frame,
-    text="Revert recent\nchanges",
-    command=revert_recent_changes,
-    height=2,
-    width=22
-)
-revert_button.pack(side="left", padx=3, before=custom_update_button)
 
 action_buttons = (
     convert_button,
