@@ -36,7 +36,7 @@ and generates:
 
 - `scrobbles.db` file with all your last.fm scrobbles stored locally
 - `playback_statistics_import.xml` for importing into foobar2000
-- `playback_statistics_log_XXXX.txt`, a readable report of featuring latest processed track, changed play counts, and the list of scrobbles not present in your library 
+- logs
 
 The import XML restores:
 
@@ -48,39 +48,28 @@ based on your complete Last.fm listening history.
 
 ---
 
-## UI notes
+## ⚠️It is strongly recommended to not scrobble any music until the process is finished.️ ️
+## Make sure you have both Foobar components installed.
 
-- Buttons are single-line: `Import JSON > Local DB`, `Add to local DB`, `Convert Local DB > Foobar`, `OK`, and inside the manual panel `Add Manually`, `Sync from Foobar`, `Revert`, `Refresh`.
-- `Ctrl+Z` undoes typing/pasting in the text boxes.
-- Right-click a text box for the context menu; a left-click outside it closes the menu.
-- Starting a conversion collapses the manual panel so the log is immediately visible.
-- `Revert` undoes changes made during the current session (manual add, sync, convert).
 
 ---
+# Step 1. Run the app
+- Download the archive from the releases page - https://github.com/nickalleye/lastfm2foobar/releases and extract Lastfm2Foobar.exe to a desired folder. 
+- Run the app. The `userdata` folder will be generated next to the executable.
 
-## Project Layout
+# Step 2. Export Your Last.fm History
 
-- `Lastfm2Foobar.py`, `Lastfm2Strawberry.py`, `scrobble_viewer.py` - the UI scripts (run these)
-- `logic/` - conversion, database and sync logic plus the unit tests
-- `assets/` - application icons
-- `userdata/` - your data: exports, `scrobbles.db`, generated XML, change logs, backups
-
----
-## ⚠️It is strongly recommended to not scrobble any music until the process is finished⚠️
-
----
-# Step 1. Export Your Last.fm History
-
-- Open https://lastfm.ghan.nl/export/ and export your complete listening history as JSON. Could take a while and multiple attempts. 
+- Open https://lastfm.ghan.nl/export/ and export your complete listening history as JSON. Could take a while and multiple attempts. Make sure your scrobbles aren't set to private on last.fm.
 - The export will be automatically generated and saved in your download folder.
-- Make sure you have both foobar2000 components required for Lastfm2Foobar (check Requirements) to work.
+- For convenience, move this file to the newly created `userdata` folder
+
 ---
 
-# Step 2. Export Your foobar2000 Library
+# Step 3. Export Your foobar2000 Library
 
-This step has to be done every time there is some change to your library and / or folder structure.
+This step has to be done every time there is some change to your library and / or folder structure. Text Tools component is required.
 
-Create a playlist containing your entire library.
+1) Create a playlist containing your entire library.
 
 Then:
 
@@ -92,18 +81,18 @@ Ctrl + A
 → Advanced
 ```
 
-Use the following formatting string (in a Track Pattern field):
+2) Use the following formatting string (in a Track Pattern field):
 
 ```text
 %path%|%artist%|%album%|%title%|%date%
 ```
-Save the output anywhere as a `library.txt` file. 
+3) Save the output anywhere as a `library.txt` file. 
 
 ---
 
-# Step 3. Export Playback Statistics
+# Step 4. Export Playback Statistics
 
-For the results to be consistent, It is very important to export your playback statistics every time before conversion - if you know you have been listening to music with foobar2000.
+For the results to be consistent, It is very important to export your playback statistics every time before conversion - if you have been listening to music with foobar2000.
 
 In foobar2000:
 
@@ -113,22 +102,18 @@ Library
 → Export Statistics
 ```
 
-Save the file anywhere and name it `playback_statistics.xml` (for convenience). Creating a backup copy is strongly recommended:
+Save the file in the `userdata` folder and name it `playback_statistics.xml` (for convenience). Creating a backup copy is strongly recommended.
 
 ---
 
-# Step 4. Select the Files and run Lastfm2Foobar.exe
+# Step 5. Select the Files and run Lastfm2Foobar.exe
 
-
-- Download the archive from the releases page - https://github.com/nickalleye/lastfm2foobar/releases and extract Lastfm2Foobar.exe to a desired folder.  
-- Launch Lastfm2Foobar.exe for it to create the `userdata` folder.
-- For convenience, you can move the files from the first 3 steps into this new `userdata` folder.
-- Run `Lastfm2Foobar.exe`. Use **Browse...** to select the Last.fm JSON export,
+- In `Lastfm2Foobar.exe`. Use **Browse...** to select the Last.fm JSON export,
 the foobar2000 library text export, and the Playback Statistics XML export. 
 - If `library.txt` and `playback_statistics.xml` are already in the `userdata` folder, you don't have to `Browse...` for these 2. 
 - Press `Import JSON > Local DB` to update your local scrobbles database, which you can later on edit with this tool
 - Press `Convert Local DB > Foobar`
-- The generated `playback_statistics_import.xml` and `playback_statistics_log_XXXX.txt` are saved
+- The generated `playback_statistics_import.xml` and is saved
 next to the selected Playback Statistics XML file.
 
 To manually add recent scrobbles to your local database (pasted from Last.fm):
@@ -137,11 +122,12 @@ To manually add recent scrobbles to your local database (pasted from Last.fm):
 - Copy the desired tracks from https://www.last.fm/user/YOURUSERNAME/library and paste them into the window as a text. The most important values are `artist`, `track` and `timestamp`
 - Click `Add Manually`
 - You can use this method later on if you don't want to start the exporting process all over again and keep your database file up to date. 
-- You can also use the `Sync from Foobar` button to update your local database if Foobar2000 is ahead of it. You can press `Refresh` 
 - Press `Convert Local DB > Foobar` after you've manually added your scrobbles.
+- You can also use the `Sync from Foobar` button to update your local database if Foobar2000 is ahead of it. Press `Refresh` to see the results
+
 ---
 
-# Step 5.  Import Into foobar2000
+# Step 6.  Import Into foobar2000
 
 In foobar2000:
 
