@@ -21,9 +21,15 @@
 #   pyinstaller --noconfirm Converter.spec
 #
 # Output goes to dist/Lastfm2Foobar.exe (or dist/converter).
+# The foobar build also creates dist/Lastfm2Foobar-v<version>.zip
+# (exe + readme.txt), with the version read from Lastfm2Foobar.py.
 # The spec bundles logic/ automatically (it is a package);
 # icons are taken from assets/.
 # ---------------------------------------------------------------------------
+
+import re
+import zipfile
+from pathlib import Path
 
 a = Analysis(
     ['Lastfm2Foobar.py'],
@@ -63,3 +69,26 @@ exe = EXE(
     entitlements_file=None,
     icon=['assets/Lastfm2Foobar.ico'],
 )
+
+
+# ---------------------------------------------------------------------------
+# Release archive: dist/Lastfm2Foobar-v<version>.zip (exe + readme.txt)
+# ---------------------------------------------------------------------------
+def _app_version(script_path):
+    match = re.search(
+        r'^APP_VERSION\s*=\s*["\']([^"\']+)["\']',
+        Path(script_path).read_text(encoding='utf-8'),
+        re.MULTILINE,
+    )
+    if not match:
+        raise SystemExit('APP_VERSION not found in ' + script_path)
+    return match.group(1)
+
+
+_version = _app_version('Lastfm2Foobar.py')
+_dist = Path('dist')
+_zip_path = _dist / f'Lastfm2Foobar-v{_version}.zip'
+with zipfile.ZipFile(_zip_path, 'w', zipfile.ZIP_DEFLATED) as _zip:
+    _zip.write(_dist / 'Lastfm2Foobar.exe', 'Lastfm2Foobar.exe')
+    _zip.write('readme.txt', 'readme.txt')
+print('Created', _zip_path)
