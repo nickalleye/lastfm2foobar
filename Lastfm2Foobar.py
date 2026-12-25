@@ -460,6 +460,7 @@ output_box = tk.Text(
     output_frame,
     width=100,
     height=18,
+    undo=True,
     yscrollcommand=output_scrollbar.set
 )
 output_box.bind("<Key>", handle_ctrl_keys)
@@ -499,6 +500,7 @@ custom_input_box = tk.Text(
     custom_text_frame,
     wrap="word",
     height=12,
+    undo=True,
     yscrollcommand=custom_scrollbar.set
 )
 custom_input_box.bind("<Key>", handle_ctrl_keys)

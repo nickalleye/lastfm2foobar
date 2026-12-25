@@ -179,7 +179,7 @@ class ScrobbleViewer(tk.Toplevel):
             headings=("Artist", "Album", "Title", "Playcount", "Last played", "Updated"),
             widths=(220, 220, 300, 100, 150, 170),
         )
-        self.stats_text = tk.Text(self.stats_tab, wrap="word")
+        self.stats_text = tk.Text(self.stats_tab, wrap="word", undo=True)
         self.stats_text.pack(fill="both", expand=True)
 
         self.status = tk.Label(self, anchor="w", padx=8)

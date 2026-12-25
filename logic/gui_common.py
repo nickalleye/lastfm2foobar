@@ -59,6 +59,9 @@ def handle_ctrl_keys(event):
         elif event.keycode == 86:    # physical V
             event.widget.event_generate("<<Paste>>")
             return "break"
+        elif event.keycode == 90:    # physical Z
+            event.widget.event_generate("<<Undo>>")
+            return "break"
 
 
 def show_context_menu(event):
@@ -81,10 +84,8 @@ def show_context_menu(event):
         label="Select All",
         command=lambda: widget.event_generate("<<SelectAll>>")
     )
-    try:
-        menu.tk_popup(event.x_root, event.y_root)
-    finally:
-        menu.grab_release()
+    menu.tk_popup(event.x_root, event.y_root)
+    return "break"
 
 
 def format_local_time(unix_ts):

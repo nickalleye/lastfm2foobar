@@ -32,6 +32,8 @@ from scrobble_viewer import ScrobbleViewer
 
 def convert():
     output_box.delete("1.0", tk.END)
+    if custom_panel.winfo_ismapped():
+        custom_panel.pack_forget()
     selected_files = {
         "Scrobble database": scrobble_db_path.get().strip(),
         "Strawberry Database": db_path.get().strip(),
@@ -402,37 +404,37 @@ buttons_frame.pack(pady=15)
 
 import_button = tk.Button(
     buttons_frame,
-    text="Import JSON\nto local DB",
+    text="Import JSON > Local DB",
     command=import_json,
-    height=2,
-    width=22
+    height=1,
+    width=24
 )
 import_button.pack(side="left", padx=3)
 
 add_button = tk.Button(
     buttons_frame,
-    text="Manually add\nscrobbles to local DB",
+    text="Add to local DB",
     command=toggle_custom_panel,
-    height=2,
-    width=22
+    height=1,
+    width=24
 )
 add_button.pack(side="left", padx=3)
 
 viewer_button = tk.Button(
     buttons_frame,
-    text="Open scrobble\nviewer",
+    text="Local DB viewer",
     command=open_scrobble_viewer,
-    height=2,
-    width=22
+    height=1,
+    width=24
 )
 viewer_button.pack(side="left", padx=3)
 
 convert_button = tk.Button(
     buttons_frame,
-    text="Convert from local DB\nto Strawberry DB",
+    text="Convert Local DB > Strawberry",
     command=convert,
-    height=2,
-    width=22
+    height=1,
+    width=24
 )
 convert_button.pack(side="left", padx=3)
 
@@ -440,8 +442,8 @@ ok_button = tk.Button(
     buttons_frame,
     text="OK",
     command=root.destroy,
-    height=2,
-    width=10,
+    height=1,
+    width=8,
     state=tk.DISABLED
 )
 ok_button.pack(side="left", padx=5)
@@ -458,6 +460,7 @@ output_box = tk.Text(
     output_frame,
     width=100,
     height=18,
+    undo=True,
     yscrollcommand=output_scrollbar.set
 )
 output_box.bind("<Key>", handle_ctrl_keys)
@@ -497,6 +500,7 @@ custom_input_box = tk.Text(
     custom_text_frame,
     wrap="word",
     height=12,
+    undo=True,
     yscrollcommand=custom_scrollbar.set
 )
 custom_input_box.bind("<Key>", handle_ctrl_keys)
@@ -510,39 +514,39 @@ custom_buttons_frame.pack(pady=(10, 5))
 
 custom_action_button = tk.Button(
     custom_buttons_frame,
-    text="Add to local DB",
+    text="Add Manually",
     command=add_pasted_scrobbles,
-    height=2,
-    width=22
+    height=1,
+    width=24
 )
 custom_action_button.pack(side="left", padx=3)
 
 sync_button = tk.Button(
     custom_buttons_frame,
-    text="Sync from Strawberry\nto local DB",
+    text="Sync from Strawberry",
     command=sync_player,
-    height=2,
-    width=22
+    height=1,
+    width=24
 )
 sync_button.pack(side="left", padx=3)
+
+revert_button = tk.Button(
+    custom_buttons_frame,
+    text="Revert",
+    command=revert_recent_changes,
+    height=1,
+    width=24
+)
+revert_button.pack(side="left", padx=3)
 
 custom_update_button = tk.Button(
     custom_buttons_frame,
     text="Refresh",
     command=refresh_latest_info,
-    height=2,
-    width=22
+    height=1,
+    width=24
 )
 custom_update_button.pack(side="left", padx=3)
-
-revert_button = tk.Button(
-    custom_buttons_frame,
-    text="Revert recent\nchanges",
-    command=revert_recent_changes,
-    height=2,
-    width=22
-)
-revert_button.pack(side="left", padx=3, before=custom_update_button)
 
 action_buttons = (
     convert_button,
