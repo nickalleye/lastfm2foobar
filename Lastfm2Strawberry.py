@@ -1,11 +1,11 @@
 # Lastfm2Strawberry
-# Version: 2.0.0
-APP_VERSION = "2.0.0"
+# Version: 2.0.1
+APP_VERSION = "2.0.1"
 
 import os
+import sqlite3
 import tkinter as tk
 from datetime import datetime
-from tkinter import messagebox
 
 from logic.change_log import userdata_directory
 from logic.gui_common import (
@@ -16,14 +16,14 @@ from logic.gui_common import (
     get_latest_scrobble_db_entry,
     handle_ctrl_keys,
     normalize_pasted_text_ui,
-    run_background_task,
+    run_convert_flow,
+    run_import_json_flow,
+    run_player_sync_flow,
     set_window_icon,
     show_context_menu,
 )
 from logic.scrobble_db import (
     SCROBBLE_DB,
-    get_latest_scrobble,
-    import_lastfm_json,
     merge_strawberry_stats,
 )
 from logic.session_history import begin_session, undo_all
@@ -32,152 +32,46 @@ from scrobble_viewer import ScrobbleViewer
 
 
 def convert():
-    output_box.delete("1.0", tk.END)
-    if custom_panel.winfo_ismapped():
-        custom_panel.pack_forget()
     selected_files = {
         "Scrobble database": scrobble_db_path.get().strip(),
         "Strawberry Database": db_path.get().strip(),
     }
-
-    missing = [
-        name for name, path in selected_files.items()
-        if not path
-    ]
-    invalid = [
-        name for name, path in selected_files.items()
-        if path and not os.path.isfile(path)
-    ]
-    if missing or invalid:
-        issues = []
-        if missing:
-            issues.append("Select a file for: " + ", ".join(missing))
-        if invalid:
-            issues.append("File not found for: " + ", ".join(invalid))
-        output_box.insert(tk.END, "\n".join(issues))
-        return
-
-    try:
-        source_latest = get_latest_scrobble(
-            selected_files["Scrobble database"]
-        )
-        source_uts = source_latest["uts"] if source_latest else None
-        target_uts = get_latest_db_timestamp(
-            selected_files["Strawberry Database"]
-        )
-    except Exception:  # noqa: BLE001 - UI boundary: show no timestamps instead of crashing
-        source_uts = None
-        target_uts = None
-
-    if (
-        source_uts is not None
-        and target_uts is not None
-        and target_uts > source_uts
-    ):
-        source_time = datetime.fromtimestamp(source_uts).strftime(
-            "%Y-%m-%d %H:%M:%S"
-        )
-        target_time = datetime.fromtimestamp(target_uts).strftime(
-            "%Y-%m-%d %H:%M:%S"
-        )
-        proceed = messagebox.askyesno(
-            "Confirm conversion",
-            "The Strawberry database has a newer play than the local DB."
-            "\n\n"
-            f"Local DB latest: {source_time}\n"
-            f"Strawberry DB latest: {target_time}\n\n"
-            "Converting may overwrite newer player data with older data.\n"
-            "Continue anyway?",
-            default=messagebox.NO,
-            parent=root
-        )
-        if not proceed:
-            output_box.delete("1.0", tk.END)
-            output_box.insert(
-                tk.END,
-                "Conversion cancelled: the local DB is older than the "
-                "Strawberry DB."
-            )
-            return
-
-    output_box.insert(tk.END, "Starting sync...\n\n")
-    run_background_task(
+    run_convert_flow(
         root,
         output_box,
         action_buttons,
+        custom_panel,
+        "Strawberry DB",
+        "Strawberry database",
+        get_latest_db_timestamp,
         lambda report: sync_strawberry(
             scrobble_db_path=selected_files["Scrobble database"],
             strawberry_db_path=selected_files["Strawberry Database"],
-            progress_callback=report
+            progress_callback=report,
         ),
+        "✅ Sync completed successfully.",
         "Sync failed",
-        success_message=lambda result: "✅ Sync completed successfully."
+        selected_files,
+        "Strawberry Database",
     )
 
 
-
 def import_json():
-    source_path = lastfm_path.get().strip()
-    scrobble_db_value = scrobble_db_path.get().strip()
-    if not source_path or not os.path.isfile(source_path):
-        output_box.delete("1.0", tk.END)
-        output_box.insert(tk.END, "Select a valid Last.fm JSON file first.")
-        return
-    if not scrobble_db_value:
-        output_box.delete("1.0", tk.END)
-        output_box.insert(tk.END, "Select a Scrobble database path first.")
-        return
-
-    output_box.delete("1.0", tk.END)
-    output_box.insert(tk.END, "Starting JSON import...\n\n")
-    run_background_task(
-        root,
-        output_box,
-        action_buttons,
-        lambda report: import_lastfm_json(
-            source_path,
-            scrobble_db_value,
-            progress_callback=report
-        ),
-        "JSON import failed",
-        success_message=lambda result: (
-            f"✅ Import finished.\n"
-            f"New: {result.get('inserted', 0):,}, "
-            f"updated: {result.get('overwritten', 0):,}, "
-            f"unchanged: {result.get('skipped', 0):,}.\n"
-            f"Database: {os.path.normpath(scrobble_db_value)}\n"
-        )
+    run_import_json_flow(
+        root, output_box, action_buttons, lastfm_path, scrobble_db_path
     )
 
 
 def sync_player():
-    scrobble_db_value = scrobble_db_path.get().strip()
-    strawberry_db_value = db_path.get().strip()
-    if not scrobble_db_value:
-        output_box.delete("1.0", tk.END)
-        output_box.insert(tk.END, "Select a Scrobble database path first.")
-        return
-    if not strawberry_db_value or not os.path.isfile(strawberry_db_value):
-        output_box.delete("1.0", tk.END)
-        output_box.insert(tk.END, "Select a valid Strawberry database first.")
-        return
-
-    output_box.delete("1.0", tk.END)
-    output_box.insert(tk.END, "Reading Strawberry statistics...\n\n")
-    run_background_task(
+    run_player_sync_flow(
         root,
         output_box,
         action_buttons,
-        lambda report: merge_strawberry_stats(
-            scrobble_db_value,
-            strawberry_db_value,
-            progress_callback=report
-        ),
-        "Player sync failed",
-        success_message=lambda result: (
-            f"✅ Player statistics updated "
-            f"({result.get('updated', 0):,} tracks).\n"
-        )
+        scrobble_db_path,
+        [(db_path, "Select a valid Strawberry database first.")],
+        "Strawberry",
+        merge_strawberry_stats,
+        lambda: (db_path.get().strip(),),
     )
 
 
@@ -204,19 +98,20 @@ def get_latest_db_entry(db_path):
         return "No Strawberry database selected."
 
     try:
-        import sqlite3
         conn = sqlite3.connect(db_path)
-        cur = conn.cursor()
+        try:
+            cur = conn.cursor()
 
-        cur.execute("""
-            SELECT artist, title, lastplayed
-            FROM songs
-            WHERE lastplayed > 0
-            ORDER BY lastplayed DESC
-            LIMIT 1
-        """)
-        row = cur.fetchone()
-        conn.close()
+            cur.execute("""
+                SELECT artist, title, lastplayed
+                FROM songs
+                WHERE lastplayed > 0
+                ORDER BY lastplayed DESC
+                LIMIT 1
+            """)
+            row = cur.fetchone()
+        finally:
+            conn.close()
 
         if row is None:
             return "No played tracks found in DB."
@@ -235,14 +130,16 @@ def get_latest_db_timestamp(db_path):
     if not db_path or not os.path.isfile(db_path):
         return None
 
-    import sqlite3
-    conn = sqlite3.connect(db_path)
     try:
-        row = conn.execute(
-            "SELECT MAX(lastplayed) FROM songs WHERE lastplayed > 0"
-        ).fetchone()
-    finally:
-        conn.close()
+        conn = sqlite3.connect(db_path)
+        try:
+            row = conn.execute(
+                "SELECT MAX(lastplayed) FROM songs WHERE lastplayed > 0"
+            ).fetchone()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return None
 
     if not row or row[0] is None:
         return None
@@ -296,312 +193,326 @@ def toggle_custom_panel():
         )
 
 
-root = tk.Tk()
-begin_session()
+def main():
+    global root
+    global frame, title_label, main_frame, instructions
+    global files_frame, lastfm_path, scrobble_db_path, db_path
+    global buttons_frame, import_button, add_button, convert_button
+    global ok_button, output_frame, output_text_frame, output_scrollbar
+    global output_box, custom_panel, custom_instructions, custom_text_frame
+    global custom_scrollbar, custom_input_box, custom_buttons_frame
+    global normalize_button, custom_action_button, sync_button
+    global backfill_button, right_actions_frame, revert_button
+    global custom_update_button, collapse_button, action_buttons
 
-root.title(
-    f"Last.fm → Strawberry v{APP_VERSION}"
-)
-set_window_icon(root, png_name="Lastfm2Strawberry.png", ico_name="Lastfm2Foobar.ico")
+    root = tk.Tk()
+    begin_session()
 
-root.geometry("1050x850")
-root.minsize(1050, 550)
-
-frame = tk.Frame(root, padx=10, pady=10)
-frame.pack(fill="both", expand=True)
-
-title_label = tk.Label(
-    frame,
-    text="Last.fm → Strawberry",
-    font=("Segoe UI", 12, "bold")
-)
-
-title_label.pack(pady=(0, 15))
-
-main_frame = tk.Frame(frame)
-main_frame.pack(fill="both", expand=True)
-
-instructions = tk.Label(
-    main_frame,
-    justify="left",
-    anchor="w",
-    text=(
-        "Import a raw Last.fm JSON export into the scrobble database, then "
-        "click Convert Local DB > Strawberry to update Strawberry. Use Sync "
-        "from Strawberry to pull newer live play counts from the player database."
+    root.title(
+        f"Last.fm → Strawberry v{APP_VERSION}"
     )
-)
+    set_window_icon(root, png_name="Lastfm2Strawberry.png", ico_name="Lastfm2Foobar.ico")
 
-instructions.pack(anchor="w", fill="x")
-main_frame.bind(
-    "<Configure>",
-    lambda event: instructions.config(
-        wraplength=max(event.width - 20, 200)
+    root.geometry("1050x850")
+    root.minsize(1050, 550)
+
+    frame = tk.Frame(root, padx=10, pady=10)
+    frame.pack(fill="both", expand=True)
+
+    title_label = tk.Label(
+        frame,
+        text="Last.fm → Strawberry",
+        font=("Segoe UI", 12, "bold")
     )
-)
 
-file_types = {
-    "lastfm": [("JSON files", "*.json"), ("All files", "*.*")],
-    "database": [("SQLite database", "*.db"), ("All files", "*.*")],
-    "strawberry": [("SQLite database", "*.db"), ("All files", "*.*")],
-}
+    title_label.pack(pady=(0, 15))
 
-userdata = userdata_directory()
-lastfm_path = tk.StringVar(
-    value=os.path.normpath(os.path.join(userdata, "lastfm.json"))
-)
-scrobble_db_path = tk.StringVar(
-    value=os.path.normpath(os.path.join(userdata, SCROBBLE_DB))
-)
-db_path = tk.StringVar(
-    value=os.path.expanduser(
-        "~/.var/app/org.strawberrymusicplayer.strawberry/data/strawberry/strawberry/strawberry.db"
+    main_frame = tk.Frame(frame)
+    main_frame.pack(fill="both", expand=True)
+
+    instructions = tk.Label(
+        main_frame,
+        justify="left",
+        anchor="w",
+        text=(
+            "Import a raw Last.fm JSON export into the scrobble database, then "
+            "click Convert Local DB > Strawberry to update Strawberry. Use Sync "
+            "from Strawberry to pull newer live play counts from the player database."
+        )
     )
-)
 
-files_frame = tk.Frame(main_frame)
-files_frame.pack(fill="x", pady=(12, 4))
-
-file_rows = (
-    ("Last.fm JSON", lastfm_path, "Choose Last.fm JSON", file_types["lastfm"]),
-    (
-        "Scrobble database",
-        scrobble_db_path,
-        "Choose scrobble database",
-        file_types["database"],
-    ),
-    (
-        "Strawberry Database",
-        db_path,
-        "Choose Strawberry database",
-        file_types["strawberry"],
-    ),
-)
-
-for row, (label, variable, title, types) in enumerate(file_rows):
-    tk.Label(files_frame, text=label).grid(
-        row=row, column=0, sticky="w", padx=(0, 8), pady=3
+    instructions.pack(anchor="w", fill="x")
+    main_frame.bind(
+        "<Configure>",
+        lambda event: instructions.config(
+            wraplength=max(event.width - 20, 200)
+        )
     )
-    path_entry = tk.Entry(files_frame, textvariable=variable)
-    path_entry.bind("<Key>", handle_ctrl_keys)
-    path_entry.bind("<Button-3>", show_context_menu)
-    path_entry.grid(
-        row=row, column=1, sticky="ew", pady=3
+
+    file_types = {
+        "lastfm": [("JSON files", "*.json"), ("All files", "*.*")],
+        "database": [("SQLite database", "*.db"), ("All files", "*.*")],
+        "strawberry": [("SQLite database", "*.db"), ("All files", "*.*")],
+    }
+
+    userdata = userdata_directory()
+    lastfm_path = tk.StringVar(
+        value=os.path.normpath(os.path.join(userdata, "lastfm.json"))
     )
-    tk.Button(
-        files_frame,
-        text="Browse...",
-        command=lambda value=variable, dialog_title=title, filters=types:
-            browse_for_file(value, dialog_title, filters)
-    ).grid(row=row, column=2, padx=(8, 0), pady=3)
-
-files_frame.grid_columnconfigure(1, weight=1)
-
-buttons_frame = tk.Frame(main_frame)
-buttons_frame.pack(pady=15)
-
-import_button = tk.Button(
-    buttons_frame,
-    text="Import JSON > Local DB",
-    command=import_json,
-    height=1,
-    padx=8
-)
-import_button.pack(side="left", padx=3)
-
-add_button = tk.Button(
-    buttons_frame,
-    text="Add to local DB",
-    command=toggle_custom_panel,
-    height=1,
-    padx=8
-)
-add_button.pack(side="left", padx=3)
-
-viewer_button = tk.Button(
-    buttons_frame,
-    text="Local DB viewer",
-    command=open_scrobble_viewer,
-    height=1,
-    padx=8
-)
-viewer_button.pack(side="left", padx=3)
-
-convert_button = tk.Button(
-    buttons_frame,
-    text="Convert Local DB > Strawberry",
-    command=convert,
-    height=1,
-    padx=8
-)
-convert_button.pack(side="left", padx=3)
-
-ok_button = tk.Button(
-    buttons_frame,
-    text="OK",
-    command=root.destroy,
-    height=1,
-    padx=8,
-    state=tk.DISABLED
-)
-ok_button.pack(side="left", padx=5)
-
-output_frame = tk.Frame(main_frame)
-output_frame.pack(fill="both", expand=True)
-
-output_text_frame = tk.Frame(output_frame)
-output_text_frame.pack(fill="both", expand=True)
-
-output_scrollbar = tk.Scrollbar(
-    output_text_frame,
-    orient="vertical"
-)
-
-output_box = tk.Text(
-    output_text_frame,
-    width=100,
-    height=18,
-    undo=True,
-    yscrollcommand=output_scrollbar.set
-)
-output_box.bind("<Key>", handle_ctrl_keys)
-output_box.bind("<Button-3>", show_context_menu)
-
-output_scrollbar.config(command=output_box.yview)
-output_scrollbar.pack(side="right", fill="y")
-output_box.pack(side="left", fill="both", expand=True)
-
-output_box.insert(
-    tk.END,
-    "Ready.\n"
-)
-
-custom_panel = tk.Frame(main_frame)
-# hidden by default — shown/hidden by the "Manually add scrobbles" button
-
-custom_instructions = tk.Label(
-    custom_panel,
-    justify="left",
-    anchor="w"
-)
-custom_instructions.pack(fill="x", pady=(0, 8))
-custom_panel.bind(
-    "<Configure>",
-    lambda event: custom_instructions.config(
-        wraplength=max(event.width - 20, 200)
+    scrobble_db_path = tk.StringVar(
+        value=os.path.normpath(os.path.join(userdata, SCROBBLE_DB))
     )
-)
+    db_path = tk.StringVar(
+        value=os.path.expanduser(
+            "~/.var/app/org.strawberrymusicplayer.strawberry/data/strawberry/strawberry/strawberry.db"
+        )
+    )
 
-custom_text_frame = tk.Frame(custom_panel)
-custom_text_frame.pack(fill="both", expand=True)
+    files_frame = tk.Frame(main_frame)
+    files_frame.pack(fill="x", pady=(12, 4))
 
-custom_scrollbar = tk.Scrollbar(custom_text_frame, orient="vertical")
-custom_input_box = tk.Text(
-    custom_text_frame,
-    wrap="word",
-    height=12,
-    undo=True,
-    yscrollcommand=custom_scrollbar.set
-)
-custom_input_box.bind("<Key>", handle_ctrl_keys)
-custom_input_box.bind("<Button-3>", show_context_menu)
-custom_scrollbar.config(command=custom_input_box.yview)
-custom_scrollbar.pack(side="right", fill="y")
-custom_input_box.pack(side="left", fill="both", expand=True)
+    file_rows = (
+        ("Last.fm JSON", lastfm_path, "Choose Last.fm JSON", file_types["lastfm"]),
+        (
+            "Scrobble database",
+            scrobble_db_path,
+            "Choose scrobble database",
+            file_types["database"],
+        ),
+        (
+            "Strawberry Database",
+            db_path,
+            "Choose Strawberry database",
+            file_types["strawberry"],
+        ),
+    )
 
-custom_buttons_frame = tk.Frame(custom_panel)
-custom_buttons_frame.pack(pady=(10, 5))
+    for row, (label, variable, title, types) in enumerate(file_rows):
+        tk.Label(files_frame, text=label).grid(
+            row=row, column=0, sticky="w", padx=(0, 8), pady=3
+        )
+        path_entry = tk.Entry(files_frame, textvariable=variable)
+        path_entry.bind("<Key>", handle_ctrl_keys)
+        path_entry.bind("<Button-3>", show_context_menu)
+        path_entry.grid(
+            row=row, column=1, sticky="ew", pady=3
+        )
+        tk.Button(
+            files_frame,
+            text="Browse...",
+            command=lambda value=variable, dialog_title=title, filters=types:
+                browse_for_file(value, dialog_title, filters)
+        ).grid(row=row, column=2, padx=(8, 0), pady=3)
 
-normalize_button = tk.Button(
-    custom_buttons_frame,
-    text="Normalize text",
-    command=lambda: normalize_pasted_text_ui(
-        custom_input_box, output_box, scrobble_db_path,
-        strawberry_variable=db_path
-    ),
-    height=1,
-    padx=8
-)
+    files_frame.grid_columnconfigure(1, weight=1)
 
-custom_action_button = tk.Button(
-    custom_buttons_frame,
-    text="Add Manually",
-    command=add_pasted_scrobbles,
-    height=1,
-    padx=8
-)
+    buttons_frame = tk.Frame(main_frame)
+    buttons_frame.pack(pady=15)
 
-sync_button = tk.Button(
-    custom_buttons_frame,
-    text="Sync from Strawberry",
-    command=sync_player,
-    height=1,
-    padx=8
-)
+    import_button = tk.Button(
+        buttons_frame,
+        text="Import JSON > Local DB",
+        command=import_json,
+        height=1,
+        padx=8
+    )
+    import_button.pack(side="left", padx=3)
 
-backfill_button = tk.Button(
-    custom_buttons_frame,
-    text="Normalize albums in local BD",
-    command=lambda: backfill_albums_ui(
-        root, output_box, action_buttons, scrobble_db_path,
-        strawberry_variable=db_path
-    ),
-    height=1,
-    padx=8
-)
+    add_button = tk.Button(
+        buttons_frame,
+        text="Add to local DB",
+        command=toggle_custom_panel,
+        height=1,
+        padx=8
+    )
+    add_button.pack(side="left", padx=3)
 
-right_actions_frame = tk.Frame(custom_buttons_frame)
-right_actions_frame.grid(row=1, column=0, columnspan=4, pady=2)
+    viewer_button = tk.Button(
+        buttons_frame,
+        text="Local DB viewer",
+        command=open_scrobble_viewer,
+        height=1,
+        padx=8
+    )
+    viewer_button.pack(side="left", padx=3)
 
-revert_button = tk.Button(
-    right_actions_frame,
-    text="Revert",
-    command=revert_recent_changes,
-    height=1,
-    padx=8
-)
+    convert_button = tk.Button(
+        buttons_frame,
+        text="Convert Local DB > Strawberry",
+        command=convert,
+        height=1,
+        padx=8
+    )
+    convert_button.pack(side="left", padx=3)
 
-custom_update_button = tk.Button(
-    right_actions_frame,
-    text="Refresh",
-    command=refresh_latest_info,
-    height=1,
-    padx=8
-)
+    ok_button = tk.Button(
+        buttons_frame,
+        text="OK",
+        command=root.destroy,
+        height=1,
+        padx=8,
+        state=tk.DISABLED
+    )
+    ok_button.pack(side="left", padx=5)
 
-collapse_button = tk.Button(
-    right_actions_frame,
-    text="↑",
-    command=toggle_custom_panel,
-    height=1,
-    padx=8
-)
+    output_frame = tk.Frame(main_frame)
+    output_frame.pack(fill="both", expand=True)
 
-# two centered rows: the manual-scrobble actions on top, session/panel
-# controls underneath as one centered block
-for column, button in enumerate((
-    normalize_button, custom_action_button,
-    sync_button, backfill_button,
-)):
-    button.grid(row=0, column=column, padx=4, pady=2)
+    output_text_frame = tk.Frame(output_frame)
+    output_text_frame.pack(fill="both", expand=True)
 
-for column, button in enumerate(
-    (revert_button, custom_update_button, collapse_button)
-):
-    button.grid(row=0, column=column, padx=4, pady=2)
+    output_scrollbar = tk.Scrollbar(
+        output_text_frame,
+        orient="vertical"
+    )
 
-custom_buttons_frame.columnconfigure(0, weight=1)
+    output_box = tk.Text(
+        output_text_frame,
+        width=100,
+        height=18,
+        undo=True,
+        yscrollcommand=output_scrollbar.set
+    )
+    output_box.bind("<Key>", handle_ctrl_keys)
+    output_box.bind("<Button-3>", show_context_menu)
 
-action_buttons = (
-    convert_button,
-    import_button,
-    add_button,
-    sync_button,
-    normalize_button,
-    custom_action_button,
-    backfill_button,
-    revert_button,
-    ok_button
-)
+    output_scrollbar.config(command=output_box.yview)
+    output_scrollbar.pack(side="right", fill="y")
+    output_box.pack(side="left", fill="both", expand=True)
 
-root.mainloop()
+    output_box.insert(
+        tk.END,
+        "Ready.\n"
+    )
+
+    custom_panel = tk.Frame(main_frame)
+    # hidden by default — shown/hidden by the "Manually add scrobbles" button
+
+    custom_instructions = tk.Label(
+        custom_panel,
+        justify="left",
+        anchor="w"
+    )
+    custom_instructions.pack(fill="x", pady=(0, 8))
+    custom_panel.bind(
+        "<Configure>",
+        lambda event: custom_instructions.config(
+            wraplength=max(event.width - 20, 200)
+        )
+    )
+
+    custom_text_frame = tk.Frame(custom_panel)
+    custom_text_frame.pack(fill="both", expand=True)
+
+    custom_scrollbar = tk.Scrollbar(custom_text_frame, orient="vertical")
+    custom_input_box = tk.Text(
+        custom_text_frame,
+        wrap="word",
+        height=12,
+        undo=True,
+        yscrollcommand=custom_scrollbar.set
+    )
+    custom_input_box.bind("<Key>", handle_ctrl_keys)
+    custom_input_box.bind("<Button-3>", show_context_menu)
+    custom_scrollbar.config(command=custom_input_box.yview)
+    custom_scrollbar.pack(side="right", fill="y")
+    custom_input_box.pack(side="left", fill="both", expand=True)
+
+    custom_buttons_frame = tk.Frame(custom_panel)
+    custom_buttons_frame.pack(pady=(10, 5))
+
+    normalize_button = tk.Button(
+        custom_buttons_frame,
+        text="Normalize text",
+        command=lambda: normalize_pasted_text_ui(
+            custom_input_box, output_box, scrobble_db_path,
+            strawberry_variable=db_path
+        ),
+        height=1,
+        padx=8
+    )
+
+    custom_action_button = tk.Button(
+        custom_buttons_frame,
+        text="Add Manually",
+        command=add_pasted_scrobbles,
+        height=1,
+        padx=8
+    )
+
+    sync_button = tk.Button(
+        custom_buttons_frame,
+        text="Sync from Strawberry",
+        command=sync_player,
+        height=1,
+        padx=8
+    )
+
+    backfill_button = tk.Button(
+        custom_buttons_frame,
+        text="Normalize albums in local BD",
+        command=lambda: backfill_albums_ui(
+            root, output_box, action_buttons, scrobble_db_path,
+            strawberry_variable=db_path
+        ),
+        height=1,
+        padx=8
+    )
+
+    right_actions_frame = tk.Frame(custom_buttons_frame)
+    right_actions_frame.grid(row=1, column=0, columnspan=4, pady=2)
+
+    revert_button = tk.Button(
+        right_actions_frame,
+        text="Revert",
+        command=revert_recent_changes,
+        height=1,
+        padx=8
+    )
+
+    custom_update_button = tk.Button(
+        right_actions_frame,
+        text="Refresh",
+        command=refresh_latest_info,
+        height=1,
+        padx=8
+    )
+
+    collapse_button = tk.Button(
+        right_actions_frame,
+        text="↑",
+        command=toggle_custom_panel,
+        height=1,
+        padx=8
+    )
+
+    # two centered rows: the manual-scrobble actions on top, session/panel
+    # controls underneath as one centered block
+    for column, button in enumerate((
+        normalize_button, custom_action_button,
+        sync_button, backfill_button,
+    )):
+        button.grid(row=0, column=column, padx=4, pady=2)
+
+    for column, button in enumerate(
+        (revert_button, custom_update_button, collapse_button)
+    ):
+        button.grid(row=0, column=column, padx=4, pady=2)
+
+    custom_buttons_frame.columnconfigure(0, weight=1)
+
+    action_buttons = (
+        convert_button,
+        import_button,
+        add_button,
+        sync_button,
+        normalize_button,
+        custom_action_button,
+        backfill_button,
+        revert_button
+    )
+
+    root.mainloop()
+
+if __name__ == "__main__":
+    main()

@@ -10,6 +10,7 @@ from logic.change_log import HISTORY_DIRECTORY_ENV
 from logic.converter import convert
 from logic.scrobble_db import (
     add_manual_scrobbles,
+    backfill_albums,
     connect,
     import_lastfm_json,
 )
@@ -197,6 +198,134 @@ class SessionUndoTests(SessionHistoryTestCase):
             self.assertNotEqual(strawberry_path.read_bytes(), before)
             self.assertEqual(undo_last(), "Strawberry sync")
             self.assertEqual(strawberry_path.read_bytes(), before)
+
+    def test_convert_without_changes_leaves_no_undo_entry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            directory_path = Path(directory)
+            db_path = directory_path / "scrobbles.db"
+            library_path = directory_path / "library.txt"
+            playback_path = directory_path / "playback_statistics.xml"
+            track_path = "C:/Music/Warlord/Warlord/Devil Drink.flac"
+            library_path.write_text(
+                f"{track_path}|Warlord|Warlord|Devil Drink{NL}",
+                encoding="utf-8",
+            )
+            playback_path.write_text(
+                '<Entries><Entry Count="0">'
+                f'<Item Path="{track_path}"></Item></Entry></Entries>',
+                encoding="utf-8",
+            )
+            add_manual_scrobbles(
+                db_path,
+                "Devil Drink | Warlord | Warlord | 2026-12-11T13:15:00Z",
+            )
+            convert(
+                db_path=db_path,
+                library_path=library_path,
+                playback_path=playback_path,
+            )
+            # convert writes from the playback XML, so a second run with the
+            # already-imported output file is the no-change case
+            output_path = playback_path.with_name(
+                "playback_statistics_import.xml"
+            )
+            self.assertTrue(output_path.is_file())
+            output_path.replace(playback_path)
+            begin_session()
+            result = convert(
+                db_path=db_path,
+                library_path=library_path,
+                playback_path=playback_path,
+            )
+            self.assertEqual(result["updated"], 0)
+            self.assertIsNone(undo_last())
+
+    def test_strawberry_sync_without_changes_leaves_no_undo_entry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            directory_path = Path(directory)
+            scrobble_db_path = directory_path / "scrobbles.db"
+            strawberry_path = directory_path / "strawberry.db"
+            add_manual_scrobbles(
+                scrobble_db_path,
+                "Tune | Band | Record | 2026-12-11T13:15:00Z",
+            )
+            strawberry = __import__("sqlite3").connect(strawberry_path)
+            try:
+                strawberry.execute(
+                    "CREATE TABLE songs ("
+                    "artist TEXT, album TEXT, title TEXT, "
+                    "playcount INTEGER, lastplayed INTEGER)"
+                )
+                strawberry.execute(
+                    "INSERT INTO songs VALUES (?, ?, ?, ?, ?)",
+                    ("Band", "Record", "Tune", 0, -1),
+                )
+                strawberry.commit()
+            finally:
+                strawberry.close()
+            backup_dir = directory_path / "backups"
+            first = sync_strawberry(
+                scrobble_db_path,
+                strawberry_path,
+                backup_dir=backup_dir,
+            )
+            self.assertEqual(first["updated"], 1)
+            begin_session()
+            result = sync_strawberry(
+                scrobble_db_path,
+                strawberry_path,
+                backup_dir=backup_dir,
+            )
+            self.assertEqual(result["updated"], 0)
+            self.assertIsNone(undo_last())
+
+    def test_album_backfill_is_reverted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            directory_path = Path(directory)
+            db_path = directory_path / "scrobbles.db"
+            library_path = directory_path / "library.txt"
+            track_path = "C:/Music/Warlord/Warlord/Devil Drink.flac"
+            add_manual_scrobbles(
+                db_path,
+                "Devil Drink | Warlord | | 2026-12-11T13:15:00Z",
+            )
+            library_path.write_text(
+                f"{track_path}|Warlord|Warlord|Devil Drink{NL}",
+                encoding="utf-8",
+            )
+            before = db_path.read_bytes()
+            result = backfill_albums(db_path, library_path=library_path)
+            self.assertEqual(result["filled"], 1)
+            self.assertNotEqual(db_path.read_bytes(), before)
+            self.assertEqual(undo_last(), "Album backfill")
+            self.assertEqual(db_path.read_bytes(), before)
+            conn = connect(db_path)
+            try:
+                album = conn.execute(
+                    "SELECT album FROM scrobbles"
+                ).fetchone()[0]
+            finally:
+                conn.close()
+            self.assertEqual(album, "")
+
+    def test_album_backfill_without_changes_leaves_no_undo_entry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            directory_path = Path(directory)
+            db_path = directory_path / "scrobbles.db"
+            library_path = directory_path / "library.txt"
+            add_manual_scrobbles(
+                db_path,
+                "Devil Drink | Warlord | Warlord | 2026-12-11T13:15:00Z",
+            )
+            library_path.write_text(
+                "C:/Music/Warlord/Warlord/Devil Drink.flac|Warlord|Warlord|Devil Drink"
+                + NL,
+                encoding="utf-8",
+            )
+            begin_session()
+            result = backfill_albums(db_path, library_path=library_path)
+            self.assertEqual(result["filled"], 0)
+            self.assertIsNone(undo_last())
 
     def test_begin_session_discards_previous_history(self):
         with tempfile.TemporaryDirectory() as directory:

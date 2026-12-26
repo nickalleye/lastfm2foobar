@@ -28,6 +28,7 @@ from pathlib import Path
 from urllib.parse import unquote_plus, urlsplit
 
 from logic.change_log import make_log_path, write_log
+from logic.session_history import discard_operation, record_operation
 
 LASTFM_JSON = "lastfm.json"
 LIBRARY_TXT = "library.txt"
@@ -37,6 +38,68 @@ LASTFM_MONTH_ABBREVIATIONS = (
     "Jan", "Feb", "Mar", "Apr", "May", "Jun",
     "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
 )
+
+MONTH_NAMES = {
+    "jan": 1, "january": 1,
+    "feb": 2, "february": 2,
+    "mar": 3, "march": 3,
+    "apr": 4, "april": 4,
+    "may": 5,
+    "jun": 6, "june": 6,
+    "jul": 7, "july": 7,
+    "aug": 8, "august": 8,
+    "sep": 9, "sept": 9, "september": 9,
+    "oct": 10, "october": 10,
+    "nov": 11, "november": 11,
+    "dec": 12, "december": 12,
+}
+
+_RELATIVE_RE = re.compile(
+    r"(a|an|\d+)\s+(seconds?|minutes?|hours?|days?)\s+ago"
+)
+_RELATIVE_DAY_RE = re.compile(
+    r"(today|yesterday)(?:\s+at\s+|,\s*)(\d{1,2}):(\d{2})"
+)
+_MONTH_FIRST_RE = re.compile(
+    r"([a-z]+)\s+(\d{1,2}),?\s+(\d{4}),?\s+(\d{1,2}):(\d{2})"
+)
+_DAY_FIRST_RE = re.compile(
+    r"(\d{1,2})\s+([a-z]+)\s+(\d{4}),?\s+(\d{1,2}):(\d{2})"
+)
+_NO_YEAR_DAY_FIRST_RE = re.compile(
+    r"(\d{1,2})\s+([a-z]+),?\s+(\d{1,2}):(\d{2})\s*(am|pm)?"
+)
+_NO_YEAR_MONTH_FIRST_RE = re.compile(
+    r"([a-z]+)\s+(\d{1,2}),?\s+(\d{1,2}):(\d{2})\s*(am|pm)?"
+)
+_NUMERIC_FORMATS = (
+    "%Y-%m-%d %H:%M:%S",
+    "%Y-%m-%d %H:%M",
+    "%d.%m.%Y %H:%M",
+    "%d/%m/%Y %H:%M",
+    "%m/%d/%Y %H:%M",
+)
+
+_LIBRARY_YEAR_RE = re.compile(r"(?<!\d)(\d{4})(?!\d)")
+
+_NON_WORD_RE = re.compile(r"[^\w]", flags=re.UNICODE)
+
+NUMBERED_PREFIX_RE = re.compile(r"^\s*\d+\s*[).]\s*")
+_MARKDOWN_LINK_RE = re.compile(
+    r'\[([^\]]*)\]\((https?://[^\s)]+)(?:\s+"[^"]*")?\)'
+)
+_XML_ENTRY_RE = re.compile(
+    r'<Entry\s+(.*?)>\s*<Item Path="([^"]+)"></Item>',
+    flags=re.DOTALL
+)
+_XML_COUNT_RE = re.compile(r'\bCount="([^"]*)"')
+_XML_FIRST_RE = re.compile(r'\bFirstPlayed="([^"]*)"')
+_XML_LAST_RE = re.compile(r'\bLastPlayed="([^"]*)"')
+_XML_COUNT_SUB_RE = re.compile(r'Count="[^"]*"')
+_XML_FIRST_SUB_RE = re.compile(r'FirstPlayed="[^"]*"')
+_XML_FIRST_FRIENDLY_SUB_RE = re.compile(r'FirstPlayedFriendly="[^"]*"')
+_XML_LAST_SUB_RE = re.compile(r'LastPlayed="[^"]*"')
+_XML_LAST_FRIENDLY_SUB_RE = re.compile(r'LastPlayedFriendly="[^"]*"')
 
 
 def _parse_scrobble_time(value, now_local):
@@ -49,19 +112,13 @@ def _parse_scrobble_time(value, now_local):
     if folded in {"less than a minute ago", "a few seconds ago"}:
         return now_local
 
-    relative = re.fullmatch(
-        r"(a|an|\d+)\s+(seconds?|minutes?|hours?|days?)\s+ago",
-        folded
-    )
+    relative = _RELATIVE_RE.fullmatch(folded)
     if relative:
         amount = 1 if relative.group(1) in {"a", "an"} else int(relative.group(1))
         unit = relative.group(2).rstrip("s")
         return now_local - timedelta(**{unit + "s": amount})
 
-    relative_day = re.fullmatch(
-        r"(today|yesterday)(?:\s+at\s+|,\s*)(\d{1,2}):(\d{2})",
-        folded
-    )
+    relative_day = _RELATIVE_DAY_RE.fullmatch(folded)
     if relative_day:
         day_name, hour, minute = relative_day.groups()
         days_ago = 1 if day_name == "yesterday" else 0
@@ -76,61 +133,32 @@ def _parse_scrobble_time(value, now_local):
             microsecond=0
         )
 
-    iso_value = value.replace("Z", "+00:00")
+    iso_value = (
+        value[:-1] + "+00:00" if value.endswith("Z") else value
+    )
     try:
         parsed = datetime.fromisoformat(iso_value)
         return parsed if parsed.tzinfo else parsed.astimezone()
     except ValueError:
         pass
 
-    numeric_formats = (
-        "%Y-%m-%d %H:%M:%S",
-        "%Y-%m-%d %H:%M",
-        "%d.%m.%Y %H:%M",
-        "%d/%m/%Y %H:%M",
-        "%m/%d/%Y %H:%M",
-    )
-    for date_format in numeric_formats:
+    for date_format in _NUMERIC_FORMATS:
         try:
             return datetime.strptime(value, date_format).astimezone()
         except ValueError:
             continue
 
-    month_names = {
-        "jan": 1, "january": 1,
-        "feb": 2, "february": 2,
-        "mar": 3, "march": 3,
-        "apr": 4, "april": 4,
-        "may": 5,
-        "jun": 6, "june": 6,
-        "jul": 7, "july": 7,
-        "aug": 8, "august": 8,
-        "sep": 9, "sept": 9, "september": 9,
-        "oct": 10, "october": 10,
-        "nov": 11, "november": 11,
-        "dec": 12, "december": 12,
-    }
     month = None
     month_name = None
     day = year = hour = minute = ampm = ""
-    month_first = re.fullmatch(
-        r"([a-z]+)\s+(\d{1,2}),?\s+(\d{4}),?\s+(\d{1,2}):(\d{2})",
-        folded
-    )
-    month_first = re.fullmatch(
-        r"([a-z]+)\s+(\d{1,2}),?\s+(\d{4}),?\s+(\d{1,2}):(\d{2})",
-        folded
-    )
-    day_first = re.fullmatch(
-        r"(\d{1,2})\s+([a-z]+)\s+(\d{4}),?\s+(\d{1,2}):(\d{2})",
-        folded
-    )
+    month_first = _MONTH_FIRST_RE.fullmatch(folded)
+    day_first = _DAY_FIRST_RE.fullmatch(folded)
     if month_first:
         month_name, day, year, hour, minute = month_first.groups()
-        month = month_names.get(month_name)
+        month = MONTH_NAMES.get(month_name)
     elif day_first:
         day, month_name, year, hour, minute = day_first.groups()
-        month = month_names.get(month_name)
+        month = MONTH_NAMES.get(month_name)
     else:
         month = None
 
@@ -142,23 +170,9 @@ def _parse_scrobble_time(value, now_local):
         except ValueError:
             pass
     # Dates without a year, e.g. "12 Dec 2:03am" or "Dec 12 2:03am"
-    month_names_short = {
-        "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
-        "jul": 7, "aug": 8, "sep": 9, "sept": 9, "oct": 10,
-        "nov": 11, "dec": 12,
-        "january": 1, "february": 2, "march": 3, "april": 4,
-        "june": 6, "july": 7, "august": 8, "september": 9,
-        "october": 10, "november": 11, "december": 12,
-    }
-    no_year = re.fullmatch(
-        r"(\d{1,2})\s+([a-z]+),?\s+(\d{1,2}):(\d{2})\s*(am|pm)?",
-        folded
-    )
+    no_year = _NO_YEAR_DAY_FIRST_RE.fullmatch(folded)
     if no_year is None:
-        no_year = re.fullmatch(
-            r"([a-z]+)\s+(\d{1,2}),?\s+(\d{1,2}):(\d{2})\s*(am|pm)?",
-            folded
-        )
+        no_year = _NO_YEAR_MONTH_FIRST_RE.fullmatch(folded)
         if no_year is not None:
             month_name, day, hour, minute, ampm = no_year.groups()
         else:
@@ -167,7 +181,7 @@ def _parse_scrobble_time(value, now_local):
         day, month_name, hour, minute, ampm = no_year.groups()
 
     if month_name is not None:
-        month = month_names_short.get(month_name)
+        month = MONTH_NAMES.get(month_name)
         if month is not None:
             hour_int = int(hour)
             if ampm == "pm" and hour_int != 12:
@@ -192,9 +206,6 @@ def _parse_scrobble_time(value, now_local):
     return None
 
 
-NUMBERED_PREFIX_RE = re.compile(r"^\s*\d+\s*[).]\s*")
-
-
 def _parse_lastfm_markdown_row(line, now_local):
     cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
     timestamps = [
@@ -212,11 +223,8 @@ def _parse_lastfm_markdown_row(line, now_local):
     artist = None
     artist_slug = None
     album = None
-    link_pattern = re.compile(
-        r'\[([^\]]*)\]\((https?://[^\s)]+)(?:\s+"[^"]*")?\)'
-    )
     for cell in cells:
-        for label, href in link_pattern.findall(cell):
+        for label, href in _MARKDOWN_LINK_RE.findall(cell):
             path_parts = [
                 unquote_plus(part)
                 for part in urlsplit(href).path.split("/")
@@ -253,10 +261,7 @@ def parse_custom_scrobbles(text, now=None):
         if ts is None:
             return None
         stripped = value.strip().strip("[]()").casefold()
-        is_relative = bool(re.fullmatch(
-            r"(a|an|\d+)\s+(seconds?|minutes?|hours?|days?)\s+ago",
-            stripped
-        )) or stripped in {
+        is_relative = bool(_RELATIVE_RE.fullmatch(stripped)) or stripped in {
             "now", "just now",
             "less than a minute ago", "a few seconds ago",
         }
@@ -505,9 +510,25 @@ def normalize(text):
     )
 
     # keep only letters and digits
-    text = re.sub(r"[^\w]", "", text, flags=re.UNICODE)
+    text = _NON_WORD_RE.sub("", text)
 
     return text
+
+
+def parse_library_line(line):
+    """Split a foobar2000 library export line.
+
+    Returns ``(path, artist, album, title, date)`` where ``date`` is empty
+    for 4-field rows, or ``None`` when the line is malformed.
+    """
+    parts = line.rstrip("\r\n").split("|")
+    if len(parts) == 4:
+        path, artist, album, title = parts
+        return path, artist, album, title, ""
+    if len(parts) == 5:
+        path, artist, album, title, date = parts
+        return path, artist, album, title, date
+    return None
 
 
 def make_key(
@@ -563,7 +584,6 @@ def convert(
         get_latest_scrobble,
         load_stats,
     )
-    from logic.session_history import record_operation
 
     def log(*values):
         if progress_callback is None:
@@ -587,18 +607,12 @@ def convert(
     library_entries = []
     with library_path.open("r", encoding="utf-8", errors="ignore") as f:
         for line in f:
-            parts = line.rstrip().split("|")
-
-            if len(parts) == 4:
-                path, artist, album, title = parts
-                year = ""
-            elif len(parts) == 5:
-                path, artist, album, title, date = parts
-                year_match = re.search(r"(?<!\d)(\d{4})(?!\d)", date)
-                year = year_match.group(1) if year_match else ""
-            else:
+            parsed = parse_library_line(line)
+            if parsed is None:
                 continue
-
+            path, artist, album, title, date = parsed
+            year_match = _LIBRARY_YEAR_RE.search(date)
+            year = year_match.group(1) if year_match else ""
             library_entries.append((path, artist, album, title, year))
 
     library = {}
@@ -625,11 +639,7 @@ def convert(
     with playback_path.open("r", encoding="utf-8", errors="ignore") as f:
         xml = f.read()
 
-    matches = re.findall(
-        r'<Entry\s+(.*?)>\s*<Item Path="([^"]+)"></Item>',
-        xml,
-        flags=re.DOTALL
-    )
+    matches = _XML_ENTRY_RE.findall(xml)
 
     log("XML entries found:", len(matches))
     updated = 0
@@ -657,7 +667,7 @@ def convert(
             return full
 
         count = str(track_stats["count"])
-        count_attribute = re.search(r'\bCount="([^"]*)"', entry_attrs)
+        count_attribute = _XML_COUNT_RE.search(entry_attrs)
         old_count = count_attribute.group(1) if count_attribute else "0"
         try:
             old_count_value = int(old_count)
@@ -669,8 +679,8 @@ def convert(
         first_friendly = unix_to_friendly(track_stats["first"])
         last_friendly = unix_to_friendly(track_stats["last"])
 
-        old_first_match = re.search(r'\bFirstPlayed="([^"]*)"', entry_attrs)
-        old_last_match = re.search(r'\bLastPlayed="([^"]*)"', entry_attrs)
+        old_first_match = _XML_FIRST_RE.search(entry_attrs)
+        old_last_match = _XML_LAST_RE.search(entry_attrs)
         old_first_ft = old_first_match.group(1) if old_first_match else None
         old_last_ft = old_last_match.group(1) if old_last_match else None
 
@@ -679,6 +689,7 @@ def convert(
         last_differs = old_last_ft != last_ft
 
         if count_differs or first_differs or last_differs:
+            updated += 1
             track_name = (
                 f"{info['artist'] or 'Unknown artist'} - "
                 f"{info['title'] or 'Unknown title'}"
@@ -713,8 +724,7 @@ def convert(
                 )
 
         if count_attribute:
-            entry_attrs = re.sub(
-                r'Count="[^"]*"',
+            entry_attrs = _XML_COUNT_SUB_RE.sub(
                 f'Count="{count}"',
                 entry_attrs
             )
@@ -722,13 +732,11 @@ def convert(
             entry_attrs += f' Count="{count}"'
 
         if "FirstPlayed=" in entry_attrs:
-            entry_attrs = re.sub(
-                r'FirstPlayed="[^"]*"',
+            entry_attrs = _XML_FIRST_SUB_RE.sub(
                 f'FirstPlayed="{first_ft}"',
                 entry_attrs
             )
-            entry_attrs = re.sub(
-                r'FirstPlayedFriendly="[^"]*"',
+            entry_attrs = _XML_FIRST_FRIENDLY_SUB_RE.sub(
                 f'FirstPlayedFriendly="{first_friendly}"',
                 entry_attrs
             )
@@ -739,13 +747,11 @@ def convert(
             )
 
         if "LastPlayed=" in entry_attrs:
-            entry_attrs = re.sub(
-                r'LastPlayed="[^"]*"',
+            entry_attrs = _XML_LAST_SUB_RE.sub(
                 f'LastPlayed="{last_ft}"',
                 entry_attrs
             )
-            entry_attrs = re.sub(
-                r'LastPlayedFriendly="[^"]*"',
+            entry_attrs = _XML_LAST_FRIENDLY_SUB_RE.sub(
                 f'LastPlayedFriendly="{last_friendly}"',
                 entry_attrs
             )
@@ -755,19 +761,15 @@ def convert(
                 f' LastPlayedFriendly="{last_friendly}"'
             )
 
-        updated += 1
         return f'<Entry {entry_attrs}><Item Path="{match.group(2)}"></Item>'
 
-    xml = re.sub(
-        r'<Entry\s+(.*?)>\s*<Item Path="([^"]+)"></Item>',
-        patch_entry,
-        xml,
-        flags=re.DOTALL
-    )
+    xml = _XML_ENTRY_RE.sub(patch_entry, xml)
 
-    record_operation("Convert", files=(output_path,))
+    operation = record_operation("Convert", files=(output_path,))
     with output_path.open("w", encoding="utf-8", newline="") as f:
         f.write(xml)
+    if updated == 0 and not count_changes and not timestamp_changes:
+        discard_operation(operation)
 
     changes_section = [
         (

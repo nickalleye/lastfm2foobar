@@ -14,7 +14,6 @@ All timestamps are UTC unix seconds. Formatting into local time happens only
 for display.
 """
 import json
-import re
 import sqlite3
 from datetime import UTC, datetime
 from html import unescape
@@ -26,7 +25,15 @@ from logic.change_log import (
     numbered,
     write_log,
 )
-from logic.converter import normalize, parse_custom_scrobbles
+from logic.converter import (
+    _XML_COUNT_RE,
+    _XML_ENTRY_RE,
+    _XML_FIRST_RE,
+    _XML_LAST_RE,
+    normalize,
+    parse_custom_scrobbles,
+    parse_library_line,
+)
 from logic.session_history import discard_operation, record_operation
 
 SCROBBLE_DB = "scrobbles.db"
@@ -133,13 +140,10 @@ def _read_library_album_rows(library_path):
     albums = {}
     with Path(library_path).open("r", encoding="utf-8", errors="ignore") as f:
         for line in f:
-            parts = line.rstrip("\r\n").split("|")
-            if len(parts) == 4:
-                _path, artist, album, title = parts
-            elif len(parts) == 5:
-                _path, artist, album, title, _date = parts
-            else:
+            parsed = parse_library_line(line)
+            if parsed is None:
                 continue
+            _path, artist, album, title, _date = parsed
             album = album.strip()
             if not album:
                 continue
@@ -288,6 +292,9 @@ def connect(db_path):
     if db_path != ":memory:":
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(db_path)
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    if version == SCHEMA_VERSION:
+        return conn
     if _needs_album_key_migration(conn):
         _migrate_album_keys(conn)
     conn.executescript(SCHEMA)
@@ -371,6 +378,12 @@ def import_lastfm_json(json_path, db_path, progress_callback=None):
     cur = conn.cursor()
     try:
         with conn:
+            existing_source = {}
+            for artist_key, title_key, uts, source in conn.execute(
+                "SELECT artist_key, title_key, uts, source FROM scrobbles"
+            ):
+                existing_source[(artist_key, title_key, uts)] = source
+
             manual_by_key = {}
             for artist_key, title_key, uts in conn.execute(
                 "SELECT artist_key, title_key, uts FROM scrobbles "
@@ -400,34 +413,59 @@ def import_lastfm_json(json_path, db_path, progress_callback=None):
                     return None
                 return candidates.pop(best_index)
 
+            to_insert = []
+            to_update = []
+            to_delete = []
+            batch_size = 5000
+
+            def flush():
+                if to_delete:
+                    cur.executemany(
+                        "DELETE FROM scrobbles "
+                        "WHERE artist_key = ? AND title_key = ? "
+                        "AND uts = ? AND source <> 'lastfm'",
+                        to_delete,
+                    )
+                    to_delete.clear()
+                if to_update:
+                    cur.executemany(
+                        "UPDATE scrobbles "
+                        "SET artist = ?, album = ?, title = ?, "
+                        "source = 'lastfm', imported_at = ? "
+                        "WHERE artist_key = ? AND title_key = ? "
+                        "AND uts = ? AND source <> 'lastfm'",
+                        to_update,
+                    )
+                    to_update.clear()
+                if to_insert:
+                    cur.executemany(
+                        "INSERT INTO scrobbles ("
+                        "artist, album, title,"
+                        "artist_key, title_key,"
+                        "uts, source, imported_at"
+                        ") VALUES (?, ?, ?, ?, ?, ?, 'lastfm', ?)",
+                        to_insert,
+                    )
+                    to_insert.clear()
+
             for track in all_tracks:
                 processed += 1
                 parsed = _parse_export_track(track)
                 if parsed is not None:
                     artist, album, title, uts = parsed
                     artist_key, title_key = _track_keys(artist, title)
-                    exact = cur.execute(
-                        "SELECT source FROM scrobbles "
-                        "WHERE artist_key = ? AND title_key = ? AND uts = ?",
-                        (artist_key, title_key, uts),
-                    ).fetchone()
-                    if exact is not None:
-                        if exact[0] == "lastfm":
+                    key = (artist_key, title_key, uts)
+                    source = existing_source.get(key)
+                    if source is not None:
+                        if source == "lastfm":
                             skipped += 1
                         else:
-                            cur.execute(
-                                """
-                                UPDATE scrobbles
-                                SET artist = ?, album = ?, title = ?,
-                                    source = 'lastfm', imported_at = ?
-                                WHERE artist_key = ? AND title_key = ?
-                                  AND uts = ?
-                                  AND source <> 'lastfm'
-                                """,
+                            existing_source[key] = "lastfm"
+                            to_update.append(
                                 (
                                     artist, album, title, imported_at,
                                     artist_key, title_key, uts,
-                                ),
+                                )
                             )
                             drop_manual_ut(artist_key, title_key, uts)
                             overwritten += 1
@@ -436,29 +474,19 @@ def import_lastfm_json(json_path, db_path, progress_callback=None):
                                 f"{format_unix_time(uts)}"
                             )
                     else:
+                        existing_source[key] = "lastfm"
                         matched_manual = pop_nearby_manual(
                             artist_key, title_key, uts
                         )
                         if matched_manual is not None:
-                            cur.execute(
-                                "DELETE FROM scrobbles "
-                                "WHERE artist_key = ? AND title_key = ? "
-                                "AND uts = ? AND source <> 'lastfm'",
-                                (artist_key, title_key, matched_manual),
+                            to_delete.append(
+                                (artist_key, title_key, matched_manual)
                             )
-                        cur.execute(
-                            """
-                            INSERT INTO scrobbles (
-                                artist, album, title,
-                                artist_key, title_key,
-                                uts, source, imported_at
-                            ) VALUES (?, ?, ?, ?, ?, ?, 'lastfm', ?)
-                            """,
+                        to_insert.append(
                             (
                                 artist, album, title,
-                                artist_key, title_key,
-                                uts, imported_at,
-                            ),
+                                artist_key, title_key, uts, imported_at,
+                            )
                         )
                         if matched_manual is not None:
                             overwritten += 1
@@ -473,6 +501,8 @@ def import_lastfm_json(json_path, db_path, progress_callback=None):
                                 f"{format_unix_time(uts)}"
                             )
 
+                if processed % batch_size == 0:
+                    flush()
                 if (
                     progress_callback is not None
                     and (processed % 1000 == 0 or processed == total_tracks)
@@ -480,6 +510,7 @@ def import_lastfm_json(json_path, db_path, progress_callback=None):
                     progress_callback(
                         f"Importing tracks: {processed:,} / {total_tracks:,}"
                     )
+            flush()
     finally:
         conn.close()
 
@@ -650,7 +681,7 @@ def album_lookup_from_scrobbles_db(db_path):
     """Return ``{(artist_key, title_key): album}`` from known scrobbles.
 
     Uses albums already present in ``scrobbles`` and ``player_stats``.
-    When a track has several albums, the most frequent one wins.
+    When a track has several albums, the first non-empty one wins.
     """
     if not db_path or not Path(db_path).is_file():
         return {}
@@ -717,6 +748,7 @@ def backfill_albums(
         library_path=library_path,
         strawberry_db_path=strawberry_db_path,
     )
+    operation = record_operation("Album backfill", files=(db_path,))
     filled = 0
     empty_total = 0
     filled_lines = []
@@ -765,6 +797,8 @@ def backfill_albums(
                 ("Filled albums", filled_lines),
             ],
         )
+    else:
+        discard_operation(operation)
 
     result = {
         "filled": filled,
@@ -871,26 +905,16 @@ def merge_foobar_stats(db_path, library_path, playback_path,
     library = {}
     with Path(library_path).open("r", encoding="utf-8", errors="ignore") as f:
         for line in f:
-            parts = line.rstrip().split("|")
-            if len(parts) == 4:
-                path, artist, album, title = parts
-            elif len(parts) == 5:
-                path, artist, album, title, _date = parts
-            else:
+            parsed = parse_library_line(line)
+            if parsed is None:
                 continue
+            path, artist, album, title, _date = parsed
             library[path] = (artist, album, title)
 
     with Path(playback_path).open("r", encoding="utf-8", errors="ignore") as f:
         xml = f.read()
 
-    entries = re.findall(
-        r'<Entry\s+(.*?)>\s*<Item Path="([^"]+)"></Item>',
-        xml,
-        flags=re.DOTALL,
-    )
-
-    def filetime_to_unix(value):
-        return (int(value) // 10000000) - 11644473600
+    entries = _XML_ENTRY_RE.findall(xml)
 
     records = {}
     skipped = 0
@@ -900,7 +924,7 @@ def merge_foobar_stats(db_path, library_path, playback_path,
         if info is None:
             skipped += 1
             continue
-        count_match = re.search(r'\bCount="([^"]*)"', attrs)
+        count_match = _XML_COUNT_RE.search(attrs)
         try:
             playcount = int(count_match.group(1)) if count_match else 0
         except ValueError:
@@ -910,97 +934,40 @@ def merge_foobar_stats(db_path, library_path, playback_path,
             continue
 
         lastplayed = None
-        for attr_name in ("LastPlayed", "FirstPlayed"):
-            match = re.search(rf'\b{attr_name}="(\d+)"', attrs)
+        for pattern in (_XML_LAST_RE, _XML_FIRST_RE):
+            match = pattern.search(attrs)
             if match:
                 try:
-                    lastplayed = filetime_to_unix(match.group(1))
+                    lastplayed = (int(match.group(1)) // 10000000) - 11644473600
                 except ValueError:
                     lastplayed = None
-                if attr_name == "LastPlayed" and lastplayed is not None:
+                if pattern is _XML_LAST_RE and lastplayed is not None:
                     break
 
         artist, album, title = info
-        keys = _track_keys(artist, title)
-        existing = records.get(keys)
-        if existing is None:
-            records[keys] = {
-                "artist": artist,
-                "album": album,
-                "title": title,
-                "playcount": playcount,
-                "lastplayed": lastplayed,
-            }
-            continue
-        if playcount > existing["playcount"]:
-            existing["artist"] = artist
-            existing["album"] = album
-            existing["title"] = title
-            existing["playcount"] = playcount
-        if lastplayed is not None and (
-            existing["lastplayed"] is None
-            or lastplayed > existing["lastplayed"]
-        ):
-            existing["lastplayed"] = lastplayed
+        _merge_record(records, artist, album, title, playcount, lastplayed)
 
-    operation = record_operation("Foobar sync", files=(db_path,))
-    conn = connect(db_path)
-    try:
-        upsert = _upsert_player_records(conn, records)
-    finally:
-        conn.close()
-
-    updated = upsert["updated"]
-    added_count = len(upsert["added"])
-    changed_count = len(upsert["changed"])
-    unchanged_count = upsert["unchanged"]
-    log_path = None
-    if added_count or changed_count:
-        log_path = _write_change_log(
-            db_path,
-            "scrobbles_foobar_sync_log",
-            "Scrobble database change log (sync from foobar2000)",
-            [
-                "Operation: Sync from foobar2000 Playback Statistics XML",
-                "",
-                f"Database: {Path(db_path).resolve()}",
-                f"Playback Statistics XML: {Path(playback_path).resolve()}",
-                f"Library export: {Path(library_path).resolve()}",
-            ],
-            [
-                f"Records merged: {updated:,}",
-                f"Tracks added: {added_count:,}",
-                f"Tracks updated: {changed_count:,}",
-                f"Tracks unchanged: {unchanged_count:,}",
-                f"Entries skipped (no library match or zero plays): {skipped:,}",
-            ],
-            [
-                ("Added tracks", upsert["added"]),
-                ("Updated tracks", upsert["changed"]),
-            ],
-        )
-    else:
-        discard_operation(operation)
-
-    result = {
-        "updated": updated,
-        "added": added_count,
-        "changed": changed_count,
-        "unchanged": unchanged_count,
-        "skipped": skipped,
-        "entries": len(entries),
-        "log": str(log_path) if log_path else None,
-    }
-    if progress_callback is not None:
-        progress_callback(
-            f"Read {len(entries):,} foobar2000 entries, "
-            f"merged {updated:,} tracks "
-            f"(added {added_count:,}, changed {changed_count:,}, "
-            f"unchanged {unchanged_count:,}, {skipped:,} skipped)."
-        )
-        if log_path:
-            progress_callback(f"Created log: {log_path}")
-    return result
+    return _apply_player_records(
+        db_path,
+        records,
+        operation_label="Foobar sync",
+        log_prefix="scrobbles_foobar_sync_log",
+        log_title=(
+            "Scrobble database change log (sync from foobar2000)"
+        ),
+        header_lines=[
+            "Operation: Sync from foobar2000 Playback Statistics XML",
+            "",
+            f"Database: {Path(db_path).resolve()}",
+            f"Playback Statistics XML: {Path(playback_path).resolve()}",
+            f"Library export: {Path(library_path).resolve()}",
+        ],
+        summary_template="Entries skipped (no library match or zero plays): {skipped:,}",
+        entries_count=len(entries),
+        source_name="foobar2000 entries",
+        skipped=skipped,
+        progress_callback=progress_callback,
+    )
 
 
 def merge_strawberry_stats(db_path, strawberry_db_path,
@@ -1031,32 +998,72 @@ def merge_strawberry_stats(db_path, strawberry_db_path,
         if lastplayed is not None and lastplayed <= 0:
             lastplayed = None
 
-        artist = artist or ""
-        album = album or ""
-        title = title or ""
-        keys = _track_keys(artist, title)
-        existing = records.get(keys)
-        if existing is None:
-            records[keys] = {
-                "artist": artist,
-                "album": album,
-                "title": title,
-                "playcount": playcount,
-                "lastplayed": lastplayed,
-            }
-            continue
-        if playcount > existing["playcount"]:
-            existing["artist"] = artist
-            existing["album"] = album
-            existing["title"] = title
-            existing["playcount"] = playcount
-        if lastplayed is not None and (
-            existing["lastplayed"] is None
-            or lastplayed > existing["lastplayed"]
-        ):
-            existing["lastplayed"] = lastplayed
+        _merge_record(
+            records,
+            artist or "", album or "", title or "",
+            playcount, lastplayed,
+        )
 
-    operation = record_operation("Strawberry sync", files=(db_path,))
+    return _apply_player_records(
+        db_path,
+        records,
+        operation_label="Strawberry sync",
+        log_prefix="scrobbles_strawberry_sync_log",
+        log_title="Scrobble database change log (sync from Strawberry)",
+        header_lines=[
+            "Operation: Sync from Strawberry database",
+            "",
+            f"Database: {Path(db_path).resolve()}",
+            f"Strawberry database: {Path(strawberry_db_path).resolve()}",
+        ],
+        summary_template="Songs skipped (zero plays): {skipped:,}",
+        entries_count=len(rows),
+        source_name="Strawberry songs",
+        skipped=skipped,
+        progress_callback=progress_callback,
+    )
+
+
+def _merge_record(records, artist, album, title, playcount, lastplayed):
+    """Fold one player record into ``records`` by normalized track key."""
+    keys = _track_keys(artist, title)
+    existing = records.get(keys)
+    if existing is None:
+        records[keys] = {
+            "artist": artist,
+            "album": album,
+            "title": title,
+            "playcount": playcount,
+            "lastplayed": lastplayed,
+        }
+        return
+    if playcount > existing["playcount"]:
+        existing["artist"] = artist
+        existing["album"] = album
+        existing["title"] = title
+        existing["playcount"] = playcount
+    if lastplayed is not None and (
+        existing["lastplayed"] is None
+        or lastplayed > existing["lastplayed"]
+    ):
+        existing["lastplayed"] = lastplayed
+
+
+def _apply_player_records(
+    db_path,
+    records,
+    operation_label,
+    log_prefix,
+    log_title,
+    header_lines,
+    summary_template,
+    entries_count,
+    source_name,
+    skipped,
+    progress_callback,
+):
+    """Upsert merged player records, write the change log and return a summary."""
+    operation = record_operation(operation_label, files=(db_path,))
     conn = connect(db_path)
     try:
         upsert = _upsert_player_records(conn, records)
@@ -1071,20 +1078,15 @@ def merge_strawberry_stats(db_path, strawberry_db_path,
     if added_count or changed_count:
         log_path = _write_change_log(
             db_path,
-            "scrobbles_strawberry_sync_log",
-            "Scrobble database change log (sync from Strawberry)",
-            [
-                "Operation: Sync from Strawberry database",
-                "",
-                f"Database: {Path(db_path).resolve()}",
-                f"Strawberry database: {Path(strawberry_db_path).resolve()}",
-            ],
+            log_prefix,
+            log_title,
+            header_lines,
             [
                 f"Records merged: {updated:,}",
                 f"Tracks added: {added_count:,}",
                 f"Tracks updated: {changed_count:,}",
                 f"Tracks unchanged: {unchanged_count:,}",
-                f"Songs skipped (zero plays): {skipped:,}",
+                summary_template.format(skipped=skipped),
             ],
             [
                 ("Added tracks", upsert["added"]),
@@ -1100,12 +1102,12 @@ def merge_strawberry_stats(db_path, strawberry_db_path,
         "changed": changed_count,
         "unchanged": unchanged_count,
         "skipped": skipped,
-        "entries": len(rows),
+        "entries": entries_count,
         "log": str(log_path) if log_path else None,
     }
     if progress_callback is not None:
         progress_callback(
-            f"Read {len(rows):,} Strawberry songs, "
+            f"Read {entries_count:,} {source_name}, "
             f"merged {updated:,} tracks "
             f"(added {added_count:,}, changed {changed_count:,}, "
             f"unchanged {unchanged_count:,}, {skipped:,} skipped)."

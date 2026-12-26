@@ -107,12 +107,8 @@ def record_operation(label, files=(), backups=()):
     return entry
 
 
-def discard_operation(entry):
-    """Drop an undo entry when the operation made no changes."""
-    if entry is None:
-        return
-    if entry in _entries:
-        _entries.remove(entry)
+def _drop_entry_files(entry):
+    """Remove the history entry file and any backups it owns."""
     entry_file = entry.get("entry_file")
     if entry_file:
         Path(entry_file).unlink(missing_ok=True)
@@ -124,6 +120,15 @@ def discard_operation(entry):
         backup_path = Path(backup).resolve()
         if allowed in backup_path.parents:
             backup_path.unlink(missing_ok=True)
+
+
+def discard_operation(entry):
+    """Drop an undo entry when the operation made no changes."""
+    if entry is None:
+        return
+    if entry in _entries:
+        _entries.remove(entry)
+    _drop_entry_files(entry)
 
 
 def _restore_file(item):
@@ -154,17 +159,7 @@ def undo_last():
     entry = _entries.pop()
     for item in entry["files"]:
         _restore_file(item)
-    entry_file = entry.get("entry_file")
-    if entry_file:
-        Path(entry_file).unlink(missing_ok=True)
-    allowed = _backups_directory().resolve()
-    for item in entry["files"]:
-        backup = item.get("backup")
-        if not backup:
-            continue
-        backup_path = Path(backup).resolve()
-        if allowed in backup_path.parents:
-            backup_path.unlink(missing_ok=True)
+    _drop_entry_files(entry)
     return entry["label"]
 
 
