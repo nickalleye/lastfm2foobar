@@ -15,7 +15,6 @@ from logic.scrobble_db import (
     import_lastfm_json,
 )
 from logic.session_history import begin_session, undo_all, undo_last
-from logic.sync_strawberry import sync_strawberry
 
 NL = chr(10)
 
@@ -166,39 +165,6 @@ class SessionUndoTests(SessionHistoryTestCase):
                 conn.close()
             self.assertEqual(count, 1)
 
-    def test_strawberry_db_sync_is_reverted_with_its_backup(self):
-        with tempfile.TemporaryDirectory() as directory:
-            directory_path = Path(directory)
-            scrobble_db_path = directory_path / "scrobbles.db"
-            strawberry_path = directory_path / "strawberry.db"
-            add_manual_scrobbles(
-                scrobble_db_path,
-                "Tune | Band | Record | 2026-12-11T13:15:00Z",
-            )
-            strawberry = __import__("sqlite3").connect(strawberry_path)
-            try:
-                strawberry.execute(
-                    "CREATE TABLE songs ("
-                    "artist TEXT, album TEXT, title TEXT, "
-                    "playcount INTEGER, lastplayed INTEGER)"
-                )
-                strawberry.execute(
-                    "INSERT INTO songs VALUES (?, ?, ?, ?, ?)",
-                    ("Band", "Record", "Tune", 0, -1),
-                )
-                strawberry.commit()
-            finally:
-                strawberry.close()
-            before = strawberry_path.read_bytes()
-            sync_strawberry(
-                scrobble_db_path,
-                strawberry_path,
-                backup_dir=directory_path / "backups",
-            )
-            self.assertNotEqual(strawberry_path.read_bytes(), before)
-            self.assertEqual(undo_last(), "Strawberry sync")
-            self.assertEqual(strawberry_path.read_bytes(), before)
-
     def test_convert_without_changes_leaves_no_undo_entry(self):
         with tempfile.TemporaryDirectory() as directory:
             directory_path = Path(directory)
@@ -236,45 +202,6 @@ class SessionUndoTests(SessionHistoryTestCase):
                 db_path=db_path,
                 library_path=library_path,
                 playback_path=playback_path,
-            )
-            self.assertEqual(result["updated"], 0)
-            self.assertIsNone(undo_last())
-
-    def test_strawberry_sync_without_changes_leaves_no_undo_entry(self):
-        with tempfile.TemporaryDirectory() as directory:
-            directory_path = Path(directory)
-            scrobble_db_path = directory_path / "scrobbles.db"
-            strawberry_path = directory_path / "strawberry.db"
-            add_manual_scrobbles(
-                scrobble_db_path,
-                "Tune | Band | Record | 2026-12-11T13:15:00Z",
-            )
-            strawberry = __import__("sqlite3").connect(strawberry_path)
-            try:
-                strawberry.execute(
-                    "CREATE TABLE songs ("
-                    "artist TEXT, album TEXT, title TEXT, "
-                    "playcount INTEGER, lastplayed INTEGER)"
-                )
-                strawberry.execute(
-                    "INSERT INTO songs VALUES (?, ?, ?, ?, ?)",
-                    ("Band", "Record", "Tune", 0, -1),
-                )
-                strawberry.commit()
-            finally:
-                strawberry.close()
-            backup_dir = directory_path / "backups"
-            first = sync_strawberry(
-                scrobble_db_path,
-                strawberry_path,
-                backup_dir=backup_dir,
-            )
-            self.assertEqual(first["updated"], 1)
-            begin_session()
-            result = sync_strawberry(
-                scrobble_db_path,
-                strawberry_path,
-                backup_dir=backup_dir,
             )
             self.assertEqual(result["updated"], 0)
             self.assertIsNone(undo_last())

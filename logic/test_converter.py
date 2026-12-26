@@ -23,14 +23,12 @@ from logic.scrobble_db import (
     add_manual_scrobbles,
     album_lookup_from_library,
     album_lookup_from_scrobbles_db,
-    album_lookup_from_strawberry_db,
     backfill_albums,
     build_album_lookup,
     connect,
     import_lastfm_json,
     load_stats,
     merge_foobar_stats,
-    merge_strawberry_stats,
 )
 
 
@@ -473,40 +471,6 @@ class ScrobbleDatabaseTests(IsolatedLogsTestCase):
                 conn.close()
             self.assertEqual(sorted(rows), [("lastfm", 1), ("manual", 1)])
 
-    def test_player_stats_merge_with_scrobble_history(self):
-        with tempfile.TemporaryDirectory() as directory:
-            directory_path = Path(directory)
-            db_path = directory_path / "scrobbles.db"
-            strawberry_path = directory_path / "strawberry.db"
-            add_manual_scrobbles(
-                db_path,
-                "Tune | Band | Record | 2026-12-11T13:15:00Z\n"
-                "Tune | Band | Record | 2026-12-11T13:45:00Z"
-
-            )
-
-            strawberry = __import__("sqlite3").connect(strawberry_path)
-            try:
-                strawberry.execute(
-                    "CREATE TABLE songs ("
-                    "artist TEXT, album TEXT, title TEXT, "
-                    "playcount INTEGER, lastplayed INTEGER)"
-                )
-                strawberry.execute(
-                    "INSERT INTO songs VALUES (?, ?, ?, ?, ?)",
-                    ("Band", "Record", "Tune", 5, 1796998000),
-
-                )
-                strawberry.commit()
-            finally:
-                strawberry.close()
-
-            merge_strawberry_stats(db_path, strawberry_path)
-            stats = load_stats(db_path)
-            track = stats["band|tune"]
-            self.assertEqual(track["count"], 5)
-            self.assertEqual(track["last"], 1796998000)
-
     def test_merge_foobar_stats(self):
         with tempfile.TemporaryDirectory() as directory:
             directory_path = Path(directory)
@@ -778,26 +742,6 @@ class AlbumLookupTests(IsolatedLogsTestCase):
             lookup = album_lookup_from_library(library)
             self.assertEqual(lookup, {("band", "tune"): "Record"})
 
-    def test_album_lookup_from_strawberry_db(self):
-        with tempfile.TemporaryDirectory() as directory:
-            strawberry = Path(directory) / "strawberry.db"
-            import sqlite3
-
-            conn = sqlite3.connect(strawberry)
-            with conn:
-                conn.execute(
-                    "CREATE TABLE songs (artist TEXT, album TEXT, title TEXT)"
-                )
-                conn.execute(
-                    "INSERT INTO songs VALUES ('Band', 'Record', 'Tune')"
-                )
-                conn.execute(
-                    "INSERT INTO songs VALUES ('Band', '', 'Empty')"
-                )
-            conn.close()
-            lookup = album_lookup_from_strawberry_db(strawberry)
-            self.assertEqual(lookup, {("band", "tune"): "Record"})
-
     def test_album_lookup_from_scrobbles_db(self):
         with tempfile.TemporaryDirectory() as directory:
             db_path = self._make_scrobble_db(directory)
@@ -823,7 +767,6 @@ class AlbumLookupTests(IsolatedLogsTestCase):
         lookup = build_album_lookup(
             db_path="/nonexistent/scrobbles.db",
             library_path="/nonexistent/library.txt",
-            strawberry_db_path="/nonexistent/strawberry.db",
         )
         self.assertEqual(lookup, {})
 

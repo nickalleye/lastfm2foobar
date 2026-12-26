@@ -1,1 +1,1 @@
-"""Core logic for Lastfm2Foobar / Lastfm2Strawberry."""
+"""Core logic for Lastfm2Foobar."""

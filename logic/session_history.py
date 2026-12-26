@@ -1,7 +1,7 @@
 """Session undo history for the Lastfm2Foobar GUI.
 
-Every mutating operation (manual add, foobar sync, conversion, JSON import,
-Strawberry sync) records an undo entry here *before* it changes any file.
+Every mutating operation (manual add, foobar sync, conversion, JSON import)
+records an undo entry here *before* it changes any file.
 An entry holds the exact previous contents of every file the operation is
 about to touch:
 
@@ -9,8 +9,6 @@ about to touch:
   ``scrobbles.db`` into ``session_history/backups/``
 - operations that regenerate ``playback_statistics_import.xml`` snapshot
   that file as well (it may not exist yet)
-- ``sync_strawberry`` already creates its own backup; the entry only points
-  at that file instead of duplicating it
 
 One session is one application run. Opening the GUI starts a fresh
 history, so "Revert recent changes" only ever undoes what happened in the

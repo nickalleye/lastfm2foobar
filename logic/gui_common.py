@@ -1,4 +1,4 @@
-"""Shared helpers for the Lastfm2Foobar / Lastfm2Strawberry GUIs."""
+"""Shared helpers for the Lastfm2Foobar GUI."""
 
 import json
 import os
@@ -217,7 +217,6 @@ def normalize_pasted_text_ui(
     output_box,
     db_path_variable=None,
     library_variable=None,
-    strawberry_variable=None,
 ):
     pasted_text = input_box.get("1.0", "end-1c")
     if not pasted_text.strip():
@@ -228,14 +227,10 @@ def normalize_pasted_text_ui(
     library_value = (
         library_variable.get().strip() if library_variable else ""
     )
-    strawberry_value = (
-        strawberry_variable.get().strip() if strawberry_variable else ""
-    )
-    if db_value or library_value or strawberry_value:
+    if db_value or library_value:
         album_lookup = build_album_lookup(
             db_path=db_value or None,
             library_path=library_value or None,
-            strawberry_db_path=strawberry_value or None,
         )
     try:
         normalized = normalize_pasted_text(
@@ -252,7 +247,7 @@ def normalize_pasted_text_ui(
 
 def backfill_albums_ui(
     root, output_box, buttons, db_path_variable,
-    library_variable=None, strawberry_variable=None,
+    library_variable=None,
 ):
     db_value = db_path_variable.get().strip()
     if not db_value:
@@ -260,9 +255,6 @@ def backfill_albums_ui(
         return
     library_value = (
         library_variable.get().strip() if library_variable else ""
-    )
-    strawberry_value = (
-        strawberry_variable.get().strip() if strawberry_variable else ""
     )
 
     _append_log(output_box, "Backfilling albums...")
@@ -273,7 +265,6 @@ def backfill_albums_ui(
         lambda report: backfill_albums(
             db_value,
             library_path=library_value or None,
-            strawberry_db_path=strawberry_value or None,
             progress_callback=report,
         ),
         "Album backfill failed",
@@ -460,7 +451,7 @@ def run_convert_flow(
     selected_files,
     target_key,
 ):
-    """Shared implementation of the two *Convert* button handlers.
+    """Implementation of the *Convert* button handler.
 
     Validates the selected files, warns when the player is newer than the
     local database, then runs ``task(report)`` in a worker thread.
@@ -510,7 +501,7 @@ def run_import_json_flow(
     source_variable,
     target_variable,
 ):
-    """Shared implementation of the JSON import button handler."""
+    """Implementation of the JSON import button handler."""
     source_path = source_variable.get().strip()
     db_value = target_variable.get().strip()
     if not source_path or not os.path.isfile(source_path):
@@ -552,7 +543,7 @@ def run_player_sync_flow(
     merge_function,
     merge_args,
 ):
-    """Shared implementation of the player sync button handler.
+    """Implementation of the player sync button handler.
 
     ``player_sources`` is a list of ``(variable, missing_message)`` pairs
     that must all be set to existing files. ``merge_args()`` returns the

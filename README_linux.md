@@ -32,26 +32,18 @@ No pip install is needed — the project only uses the Python standard library +
 
 ## 3. Run it
 
-For foobar2000:
-
 ```bash
 python3 Lastfm2Foobar.py
 ```
 
-For Strawberry:
-
-```bash
-python3 Lastfm2Strawberry.py
-```
-
 Expected: the GUI opens. Workflow fully functional.
 
-Both tools store scrobbles in a local SQLite database (`scrobbles.db`, in the `userdata/` folder by default):
+The tool stores scrobbles in a local SQLite database (`scrobbles.db`, in the `userdata/` folder by default):
 
 1. **Import JSON > Local DB** - import the raw Last.fm JSON export (each scrobble gets an id, timestamps stay in UTC; re-importing is idempotent and overwrites matching manual entries).
 2. **Add to local DB** / **Add Manually** (optional) - paste tracks from Last.fm into the same database.
-3. **Sync from Foobar** / **Sync from Strawberry** (optional) - pull only the newest `playcount` and `lastplayed` values from the player.
-4. **Convert Local DB > Foobar** / **Convert Local DB > Strawberry** - read from `scrobbles.db` and update the player (foobar2000 XML or Strawberry's SQLite database directly).
+3. **Sync from Foobar** (optional) - pull only the newest `playcount` and `lastplayed` values from foobar2000.
+4. **Convert Local DB > Foobar** - read from `scrobbles.db` and update foobar2000's Playback Statistics XML.
 
 Other UI conveniences: `Ctrl+Z` undoes typing/pasting in the text boxes, right-clicking opens a context menu (a left-click outside closes it), starting a conversion collapses the manual panel so the log is visible, and `Revert` undoes changes made during the current session.
 
@@ -111,8 +103,7 @@ ffmpeg -i assets/Lastfm2Foobar.ico assets/Lastfm2Foobar.png
 sudo apt install python3-tk python3-venv
 git clone https://github.com/nickalleye/lastfm2foobar.git && cd lastfm2foobar
 python3 -m venv .venv && source .venv/bin/activate
-python3 Lastfm2Foobar.py      # foobar2000
-python3 Lastfm2Strawberry.py  # Strawberry
+python3 Lastfm2Foobar.py
 ```
 
 For a menu entry, see section 4 — quote paths with spaces in Exec=, don't backslash-escape them.

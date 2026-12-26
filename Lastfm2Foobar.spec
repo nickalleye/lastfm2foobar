@@ -13,10 +13,6 @@
 # Build the foobar2000 app (windowed, single exe):
 #   pyinstaller --noconfirm Lastfm2Foobar.spec
 #
-# Build the Strawberry app (same layout, different entry script):
-#   pyinstaller --noconfirm --onefile --windowed Lastfm2Foobar.py
-#   (or copy this spec and change Analysis(['Lastfm2Strawberry.py']))
-#
 # Build the bare converter (console, no GUI):
 #   pyinstaller --noconfirm Converter.spec
 #

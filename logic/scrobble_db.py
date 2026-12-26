@@ -7,8 +7,8 @@ The database is the single source of truth for the pipeline:
 - a raw export always wins over a manual scrobble with the same
   (artist, title, uts) key; album is stored as metadata only and never
   affects track identity
-- statistics reported by players (foobar2000 / Strawberry) are stored in
-  ``player_stats`` and merged with the scrobble history on read
+- statistics reported by foobar2000 are stored in ``player_stats`` and
+  merged with the scrobble history on read
 
 All timestamps are UTC unix seconds. Formatting into local time happens only
 for display.
@@ -654,29 +654,6 @@ def album_lookup_from_library(library_path):
         return {}
 
 
-def album_lookup_from_strawberry_db(strawberry_db_path):
-    """Return ``{(artist_key, title_key): album}`` from Strawberry's songs."""
-    if not strawberry_db_path or not Path(strawberry_db_path).is_file():
-        return {}
-    albums = {}
-    conn = None
-    try:
-        conn = sqlite3.connect(str(strawberry_db_path))
-        for artist, album, title in conn.execute(
-            "SELECT artist, album, title FROM songs"
-        ):
-            album = (album or "").strip()
-            if not album:
-                continue
-            albums.setdefault(_track_keys(artist or "", title or ""), album)
-    except sqlite3.Error:
-        return {}
-    finally:
-        if conn is not None:
-            conn.close()
-    return albums
-
-
 def album_lookup_from_scrobbles_db(db_path):
     """Return ``{(artist_key, title_key): album}`` from known scrobbles.
 
@@ -710,20 +687,17 @@ def album_lookup_from_scrobbles_db(db_path):
 def build_album_lookup(
     db_path=None,
     library_path=None,
-    strawberry_db_path=None,
 ):
     """Build a track -> album lookup from the given sources.
 
     Sources are consulted in order and the first non-empty album wins:
-    library export / Strawberry database (player metadata), then albums
-    already stored in the scrobble database. Missing sources are skipped.
+    library export (player metadata), then albums already stored in the
+    scrobble database. Missing sources are skipped.
     """
     lookup = {}
     sources = []
     if library_path:
         sources.append(album_lookup_from_library(library_path))
-    if strawberry_db_path:
-        sources.append(album_lookup_from_strawberry_db(strawberry_db_path))
     if db_path:
         sources.append(album_lookup_from_scrobbles_db(db_path))
     for source in sources:
@@ -735,10 +709,9 @@ def build_album_lookup(
 def backfill_albums(
     db_path,
     library_path=None,
-    strawberry_db_path=None,
     progress_callback=None,
 ):
-    """Fill empty albums in ``scrobbles`` from library / Strawberry / DB.
+    """Fill empty albums in ``scrobbles`` from library or DB.
 
     The lookup is built with :func:`build_album_lookup`; only scrobbles with
     an empty album are updated. Existing albums are never overwritten.
@@ -746,7 +719,6 @@ def backfill_albums(
     lookup = build_album_lookup(
         db_path=db_path,
         library_path=library_path,
-        strawberry_db_path=strawberry_db_path,
     )
     operation = record_operation("Album backfill", files=(db_path,))
     filled = 0
@@ -965,60 +937,6 @@ def merge_foobar_stats(db_path, library_path, playback_path,
         summary_template="Entries skipped (no library match or zero plays): {skipped:,}",
         entries_count=len(entries),
         source_name="foobar2000 entries",
-        skipped=skipped,
-        progress_callback=progress_callback,
-    )
-
-
-def merge_strawberry_stats(db_path, strawberry_db_path,
-                           progress_callback=None):
-    """Read play counts from Strawberry's SQLite database into player_stats."""
-    strawberry = sqlite3.connect(str(strawberry_db_path))
-    try:
-        rows = strawberry.execute(
-            "SELECT artist, album, title, playcount, lastplayed FROM songs"
-        ).fetchall()
-    finally:
-        strawberry.close()
-
-    records = {}
-    skipped = 0
-    for artist, album, title, playcount, lastplayed in rows:
-        try:
-            playcount = int(playcount or 0)
-        except (TypeError, ValueError):
-            playcount = 0
-        if playcount <= 0:
-            skipped += 1
-            continue
-        try:
-            lastplayed = int(lastplayed)
-        except (TypeError, ValueError):
-            lastplayed = None
-        if lastplayed is not None and lastplayed <= 0:
-            lastplayed = None
-
-        _merge_record(
-            records,
-            artist or "", album or "", title or "",
-            playcount, lastplayed,
-        )
-
-    return _apply_player_records(
-        db_path,
-        records,
-        operation_label="Strawberry sync",
-        log_prefix="scrobbles_strawberry_sync_log",
-        log_title="Scrobble database change log (sync from Strawberry)",
-        header_lines=[
-            "Operation: Sync from Strawberry database",
-            "",
-            f"Database: {Path(db_path).resolve()}",
-            f"Strawberry database: {Path(strawberry_db_path).resolve()}",
-        ],
-        summary_template="Songs skipped (zero plays): {skipped:,}",
-        entries_count=len(rows),
-        source_name="Strawberry songs",
         skipped=skipped,
         progress_callback=progress_callback,
     )

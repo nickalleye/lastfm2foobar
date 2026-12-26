@@ -1,6 +1,5 @@
 import json
 import os
-import sqlite3
 import sys
 import tempfile
 import unittest
@@ -19,19 +18,13 @@ from logic.scrobble_db import (
     add_manual_scrobbles,
     import_lastfm_json,
     merge_foobar_stats,
-    merge_strawberry_stats,
 )
-from logic.sync_strawberry import sync_strawberry
 
 NL = chr(10)
 
 MANUAL_LOG_PATTERN = r"^scrobbles_manual_log_[0-9]{8}_[0-9]{6}[.]txt$"
 IMPORT_LOG_PATTERN = r"^scrobbles_import_log_[0-9]{8}_[0-9]{6}[.]txt$"
 FOOBAR_LOG_PATTERN = r"^scrobbles_foobar_sync_log_[0-9]{8}_[0-9]{6}[.]txt$"
-STRAWBERRY_PLAYER_LOG_PATTERN = (
-    r"^scrobbles_strawberry_sync_log_[0-9]{8}_[0-9]{6}[.]txt$"
-)
-STRAWBERRY_DB_LOG_PATTERN = r"^strawberry_sync_log_[0-9]{8}_[0-9]{6}[.]txt$"
 
 
 class ChangeLogTests(unittest.TestCase):
@@ -164,76 +157,6 @@ class ChangeLogTests(unittest.TestCase):
                 f"lastplayed {format_unix_time(400)} -> "
                 f"{format_unix_time(500)}",
                 second_log,
-            )
-
-    def test_strawberry_player_sync_log_lists_added_track(self):
-        with tempfile.TemporaryDirectory() as directory:
-            directory_path = Path(directory)
-            db_path = directory_path / "scrobbles.db"
-            strawberry_path = directory_path / "strawberry.db"
-            strawberry = sqlite3.connect(strawberry_path)
-            try:
-                strawberry.execute(
-                    "CREATE TABLE songs ("
-                    "artist TEXT, album TEXT, title TEXT, "
-                    "playcount INTEGER, lastplayed INTEGER)"
-                )
-                strawberry.execute(
-                    "INSERT INTO songs VALUES (?, ?, ?, ?, ?)",
-                    ("Band", "Record", "Tune", 5, 1796998000),
-                )
-                strawberry.commit()
-            finally:
-                strawberry.close()
-            result = merge_strawberry_stats(db_path, strawberry_path)
-            log_path = Path(result["log"])
-            self.assertRegex(log_path.name, STRAWBERRY_PLAYER_LOG_PATTERN)
-            log_text = log_path.read_text(encoding="utf-8")
-            self.assertEqual(result["added"], 1)
-            self.assertIn("Added tracks:", log_text)
-            self.assertIn(
-                "1 - Band - Tune (Record): playcount 5, lastplayed "
-                f"{format_unix_time(1796998000)}",
-                log_text,
-            )
-
-    def test_strawberry_db_sync_log_lists_updated_tracks(self):
-        with tempfile.TemporaryDirectory() as directory:
-            directory_path = Path(directory)
-            scrobble_db_path = directory_path / "scrobbles.db"
-            strawberry_path = directory_path / "strawberry.db"
-            add_manual_scrobbles(
-                scrobble_db_path,
-                "Tune | Band | Record | 2026-12-11T13:15:00Z",
-            )
-            strawberry = sqlite3.connect(strawberry_path)
-            try:
-                strawberry.execute(
-                    "CREATE TABLE songs ("
-                    "ROWID INTEGER PRIMARY KEY, artist TEXT, album TEXT, "
-                    "title TEXT, playcount INTEGER, lastplayed INTEGER)"
-                )
-                strawberry.execute(
-                    "INSERT INTO songs (artist, album, title, playcount, "
-                    "lastplayed) VALUES (?, ?, ?, ?, ?)",
-                    ("Band", "Record", "Tune", 0, -1),
-                )
-                strawberry.commit()
-            finally:
-                strawberry.close()
-            result = sync_strawberry(
-                scrobble_db_path,
-                strawberry_path,
-                backup_dir=directory_path / "backups",
-            )
-            log_path = Path(result["log"])
-            self.assertRegex(log_path.name, STRAWBERRY_DB_LOG_PATTERN)
-            log_text = log_path.read_text(encoding="utf-8")
-            self.assertEqual(result["updated"], 1)
-            self.assertIn("Updated tracks:", log_text)
-            self.assertIn(
-                "1 - Band - Tune: playcount 0 -> 1, lastplayed never -> ",
-                log_text,
             )
 
     def test_convert_log_lists_played_time_changes(self):
